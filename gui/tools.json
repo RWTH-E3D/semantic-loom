@@ -1,0 +1,402 @@
+{
+  "about": "The tools a model uses on one open Semantic Loom page (issue #27). Reads take effect at once; every change is a proposal the user confirms in Semantic Loom. Served to MCP clients and to Semantic Loom's own chat.",
+  "instructions": "Semantic Loom edits ontologies (TBox), SHACL shapes and instance data (ABox) in the user's open browser page. Start with session. Find items with search (filter instances by type, has or lacks) and read them with read before proposing changes; follow links with neighbors rather than reading instances one by one. Change nothing directly: send all operations of one request to propose, then call proposal with wait_seconds to learn whether the checks passed, and with until: \"decided\" to learn what the user decided. If a check blocks the proposal, correct it and call propose again: that replaces only the operations of the current request, and changes from earlier requests the user has not applied stay. Use replace: true only to drop all pending changes. Ask the user when a name could mean several items. Switch tabs or datasets with select only when the user asks for it. Questions about Semantic Loom's interface: the top bar switches between three views. TBox shows the classes and properties on a canvas, with the terms listed on the left and details in the inspector on the right. ABox shows instance data: the Datasets and Instances lists (with a search field) on the left, the instance graph in the middle, the inspector on the right; a project can bind several datasets, and the active one is marked under Datasets. Shapes shows the SHACL shapes. Undo, Redo and History are in the top bar, Problems at the bottom left. Applied changes show at once (a new instance in the Instances list of its dataset in the ABox view); nothing is written to disk until the user saves or exports.",
+  "tools": [
+    {
+      "name": "session",
+      "description": "The open Semantic Loom page: its project tabs (id, file, title, revision, unsaved changes), the active tab and dataset, each project's datasets (id, name, revision, statements, prefixes, instance namespace) and bound rule files, and the pending proposal. Call this first.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "select",
+      "description": "Switch the active project tab or dataset. Use only when the user asks to switch.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Project id from session"
+          },
+          "dataset": {
+            "type": "string",
+            "description": "Dataset id or name of the active (or given) project"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "search",
+      "description": "Find classes, properties, datatypes, shapes or instances by IRI, prefixed name or label (case-insensitive substring). Filter instances with type (instances of a class, its subclasses included), has (properties they all have) and lacks (properties they do not have); with a filter, query is optional and only instances are searched. Returns stable references for read, neighbors and propose. Several matches for a name the user gave: ask which one.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "class",
+                "object_property",
+                "data_property",
+                "annotation_property",
+                "datatype",
+                "node_shape",
+                "property_shape",
+                "instance"
+              ]
+            }
+          },
+          "project": {
+            "type": "string",
+            "description": "Project id; default the active project"
+          },
+          "dataset": {
+            "type": "string",
+            "description": "Dataset id or name, for instances; default every dataset of the project"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 50
+          },
+          "type": {
+            "type": "string",
+            "description": "Class (prefixed name or IRI): only its instances and those of its subclasses"
+          },
+          "has": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Properties the instances must have; \"a\" for any type"
+          },
+          "lacks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Properties the instances must not have, e.g. a required one that is missing"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "read",
+      "description": "Read items in full. A project row ({sheet, id}): every field, and for classes their restrictions, the shapes that target or use them and how many instances each dataset has. {sheet: \"metadata\"}: the ontology header, prefixes and imports. An instance ({dataset, iri}): its statements and incoming links, paged.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Project id; default the active project"
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "object",
+              "properties": {
+                "sheet": {
+                  "enum": [
+                    "metadata",
+                    "classes",
+                    "object_properties",
+                    "data_properties",
+                    "annotation_properties",
+                    "datatypes",
+                    "restrictions",
+                    "node_shapes",
+                    "property_shapes"
+                  ]
+                },
+                "id": {
+                  "type": "string",
+                  "description": "The row's id (a prefixed name), or the ref search or read gave for rows without an id"
+                },
+                "dataset": {
+                  "type": "string"
+                },
+                "iri": {
+                  "type": "string",
+                  "description": "Instance IRI: prefixed name, <full IRI> or full IRI"
+                },
+                "page": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "default": 0
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "neighbors",
+      "description": "The neighbourhood of one instance in one call: the links within 1 or 2 steps, outgoing, incoming or both, optionally only along some properties. Returns the nodes (types, label, hops from the start; literals for the start node, for all with literals: true) and the edges. Use it instead of reading instances one by one.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Project id; default the active project"
+          },
+          "dataset": {
+            "type": "string",
+            "description": "Dataset id or name; default the active dataset"
+          },
+          "iri": {
+            "type": "string",
+            "description": "The start instance: prefixed name, <full IRI> or full IRI"
+          },
+          "hops": {
+            "type": "integer",
+            "enum": [
+              1,
+              2
+            ],
+            "default": 1
+          },
+          "direction": {
+            "enum": [
+              "out",
+              "in",
+              "both"
+            ],
+            "default": "both"
+          },
+          "properties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Follow only these properties"
+          },
+          "literals": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include every node's literal values"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300,
+            "default": 100,
+            "description": "Most nodes; truncated: true when reached"
+          }
+        },
+        "required": [
+          "iri"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "rules",
+      "description": "The rules of a project: its own SHACL node and property shapes, each with the ref to use in propose (sheet node_shapes or property_shapes) and its fields, including node closure and ignored properties, language constraints, property comparisons, order and default values. These fields are editable with propose. Also lists its bound rule files (read-only, run as written).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "problems",
+      "description": "The Problems list of a project (errors, warnings, info) and each dataset's last validation report: whether it is out of date, its counts and a page of results.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "propose",
+      "description": "Propose changes to the open projects and their datasets: each operation changes the project its project field names (an id from session), the active one without. One proposal can change several projects; the user confirms them together, and nothing changes until then. Projects that import each other are checked against each other's proposed state. A proposal the user has not applied stays pending: a propose after it is ready adds the new operations to it (send only the new ones); a propose while it is checking or blocked replaces only the operations added since it was last ready. replace: true withdraws all pending changes; then send the complete set. Returns structural errors at once; the rules check runs after: follow with proposal. Operations run in order, namespace operations first.\nTBox and shapes, following Semantic Loom's project JSON format: {op: \"create\", sheet, id, fields}; {op: \"delete\", sheet, id}; {op: \"set\", sheet, id, field, from, to} where from is the current value (a mismatch makes the proposal stale); metadata: {op: \"set\", sheet: \"metadata\", field, from, to}. Rows without an id (restrictions, unnamed property shapes) take the ref read or rules gives; a _: row's ref is its _: id.\nSheets: classes, object_properties, data_properties, annotation_properties, datatypes, restrictions, node_shapes, property_shapes (and metadata for set).\nSHACL shapes (rules lists them with their refs and fields): node_shapes fields id, targetClass, targetNode, targetSubjectsOf, targetObjectsOf, property (ids of shared property shapes), the value constraints that apply to the focus node itself (datatype, class, nodeKind, pattern, flags, minLength, maxLength, minInclusive, maxInclusive, minExclusive, maxExclusive, in, hasValue, as on property shapes but never minCount or maxCount), closed (true/false), ignoredProperties (property IRIs), severity (sh:Violation | sh:Warning | sh:Info), node (ids of other node shapes, sh:node), deactivated, name, description, message (also name_en etc.). property_shapes fields: shape (the owning node shape's id; required without an id), id (only for a shared shape), path (required: a property, or a SPARQL property path such as ^ex:p for the inverse, ex:a / ex:b, ex:a | ex:b, ex:p*, ex:p+, ex:p?, with ( ) to group and full IRIs in <>), minCount, maxCount, datatype, class, nodeKind (sh:IRI, sh:Literal, ...), pattern, flags, minLength, maxLength, minInclusive, maxInclusive, minExclusive, maxExclusive, in, hasValue, languageIn (language ranges such as en, pt-BR or *), uniqueLang (true/false), equals, disjoint, lessThan, lessThanOrEquals (each a list of property IRIs), order (decimal), defaultValue (one value), node (ids of node shapes, sh:node), qualifiedValueShape (one node shape id), qualifiedMinCount, qualifiedMaxCount (counts of the values that meet it; need qualifiedValueShape), qualifiedValueShapesDisjoint (\"true\"), severity, deactivated, message. Nested shapes: or, and, xone (ordered arrays of shape ids) and not (one id) on node and property shapes; node and qualifiedValueShape also take _: ids. A row whose id is _:label (node_shapes or property_shapes) is an anonymous shape: it has no targets, is used exactly once (by one or/and/xone/not/node/qualifiedValueShape/property value) and no shape may refer to itself, even through others; a _: property shape needs a path. Create it and the parent's reference in one action; deleting a _: row or its parent also deletes the _: rows it owns. Numbers are strings (\"1\"); values in in, hasValue, defaultValue and the range fields are literals (\"0\", \"\\\"red\\\"\") or CURIEs. Multi-valued fields (targetClass, class, in, property, node, ignoredProperties, languageIn, equals, disjoint, lessThan, lessThanOrEquals) take arrays. Write booleans as strings. Order and defaultValue have no effect on validation.\nExamples: every room needs an area: {op: \"create\", sheet: \"property_shapes\", fields: {shape: \"ex:RoomShape\", path: \"ex:area\", minCount: \"1\"}, action: \"Require ex:area on rooms\"}; a node shape: {op: \"create\", sheet: \"node_shapes\", id: \"ex:SpaceShape\", fields: {targetClass: [\"ex:Space\"]}}; a contact is a string with @ or an Address: {op: \"create\", sheet: \"node_shapes\", id: \"_:contact-or-1\", fields: {datatype: \"xsd:string\", pattern: \"@\"}, action: \"Allow an email\"}, {op: \"create\", sheet: \"node_shapes\", id: \"_:contact-or-2\", fields: {class: [\"ex:Address\"]}, action: \"Allow an email\"}, {op: \"create\", sheet: \"property_shapes\", fields: {shape: \"ex:PersonShape\", path: \"ex:contact\", or: [\"_:contact-or-1\", \"_:contact-or-2\"]}, action: \"Allow an email\"} (all in one action); a stricter count on an unnamed property shape: {op: \"set\", sheet: \"property_shapes\", id: \"<ref from rules>\", field: \"maxCount\", from: \"\", to: \"1\"}.\nInstance data: {op: \"add\" | \"remove\", dataset, s, p, o}; o is an IRI string or a literal {value, datatype?, lang?}; a change is remove + add in one action.\nNamespaces: {op: \"namespace\", target: \"project\" | \"dataset\", dataset?, prefix, iri}.\nIRIs: prefixed names, <full IRI> or full http(s) IRIs. A bare local name takes the ontology's prefix for TBox rows and the dataset's instance namespace for instances. Never mint instances in the ontology's namespace.\nGive every operation an action (a short label): operations of one action become one undo step; one action touches either the project or one dataset.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "replace": {
+            "type": "boolean",
+            "description": "Withdraw all pending changes, also those of earlier requests, and propose this complete set instead (the user asked to drop or redo them)."
+          },
+          "instruction": {
+            "type": "string",
+            "description": "The user's request in one line, shown above the proposal"
+          },
+          "ops": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 500,
+            "items": {
+              "type": "object",
+              "properties": {
+                "op": {
+                  "enum": [
+                    "create",
+                    "delete",
+                    "set",
+                    "add",
+                    "remove",
+                    "namespace"
+                  ]
+                },
+                "action": {
+                  "type": "string"
+                },
+                "sheet": {
+                  "enum": [
+                    "metadata",
+                    "classes",
+                    "object_properties",
+                    "data_properties",
+                    "annotation_properties",
+                    "datatypes",
+                    "restrictions",
+                    "node_shapes",
+                    "property_shapes"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "fields": {
+                  "type": "object"
+                },
+                "field": {
+                  "type": "string"
+                },
+                "from": {},
+                "to": {},
+                "dataset": {
+                  "type": "string"
+                },
+                "s": {
+                  "type": "string"
+                },
+                "p": {
+                  "type": "string"
+                },
+                "o": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "value": {
+                          "type": "string"
+                        },
+                        "datatype": {
+                          "type": "string"
+                        },
+                        "lang": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "value"
+                      ]
+                    }
+                  ]
+                },
+                "target": {
+                  "enum": [
+                    "project",
+                    "dataset"
+                  ]
+                },
+                "prefix": {
+                  "type": "string"
+                },
+                "iri": {
+                  "type": "string"
+                },
+                "project": {
+                  "type": "string",
+                  "description": "The project (tab) this operation changes, as session lists it; default: the active project."
+                }
+              },
+              "required": [
+                "op"
+              ]
+            }
+          }
+        },
+        "required": [
+          "instruction",
+          "ops"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "proposal",
+      "description": "The pending (or last) proposal: its phase (checking, blocked with the reason, ready for the user, applied, discarded) and check results. With wait_seconds it waits: until: \"checked\" (default) while the check runs; until: \"decided\" also while it is ready, until the user applies or discards it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "wait_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 600,
+            "default": 0
+          },
+          "until": {
+            "enum": [
+              "checked",
+              "decided"
+            ],
+            "default": "checked"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "discard",
+      "description": "Withdraw your pending proposal.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  ]
+}

@@ -28,14 +28,14 @@ def module(name, filename):
     return result
 
 
-gen = module("import_generator", "simple-ontology-generator.py")
+gen = module("import_generator", "generator.py")
 server = module("import_server", "gui-server.py")
 BASE = "https://example.org/test/"
 
 
 def complete_project():
     return {
-        "format": "simple-ontology/1",
+        "format": "semantic-loom/1",
         "metadata": {
             "title": "Complete", "description": "Example", "prefix": "ex", "ontoIRI": BASE,
             "versionInfo": "0.10", "externalPrefixes": ["ext=https://example.org/external/"],
@@ -680,7 +680,7 @@ def test_remote_jsonld_contexts_rejected_before_file_and_api_parse(tmp_path, wra
 
             def __init__(self):
                 self.path = "/api/import?format=jsonld"
-                self.headers = {"Content-Length": str(len(payload.encode())), "X-Ontology-Canvas": "1"}
+                self.headers = {"Content-Length": str(len(payload.encode())), "X-Semantic-Loom": "1"}
                 self.rfile = io.BytesIO(payload.encode())
                 self.wfile = io.BytesIO()
 
@@ -716,7 +716,7 @@ def test_import_api_in_memory():
 
         def __init__(self, path, payload):
             self.path = path
-            self.headers = {"Content-Length": str(len(payload)), "X-Ontology-Canvas": "1"}
+            self.headers = {"Content-Length": str(len(payload)), "X-Semantic-Loom": "1"}
             self.rfile = io.BytesIO(payload)
             self.wfile = io.BytesIO()
             self.response_headers = {}

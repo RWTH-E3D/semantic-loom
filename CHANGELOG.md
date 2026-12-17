@@ -1,5 +1,157 @@
 # Changelog
 
+## v0.4.0
+
+Completes the ABox and model-assisted editing release (epic #19) and most
+of SHACL Core in the Shapes view (epic #49).
+
+### New name: Semantic Loom
+
+Simple Ontology Generator is now **Semantic Loom**: it edits instance data
+and SHACL rules next to the ontology, not only ontologies. The repositories
+are `semantic-loom`. Names that change with it:
+
+- **Project files** are `"format": "semantic-loom/1"`; files with
+  `simple-ontology/1` are refused. Change that line in older project files
+  by hand.
+- **Browser storage** has new names (`semantic-loom:*`, the IndexedDB
+  database `semantic-loom-abox`). Projects and data saved in the browser
+  before the update are not carried over: export them first.
+- **Model clients**: the MCP server is `loom` (was `sog`), the token
+  variable in the docs `LOOM_MCP_TOKEN`, and new tokens start with
+  `loom_`. Earlier tokens keep working. Register the client again under the
+  new name.
+- **Settings** live in `~/.config/semantic-loom/` (`%APPDATA%\semantic-loom`
+  on Windows), or `$LOOM_CONFIG_DIR`. The first start copies the old
+  `~/.config/sog/` there; `$SOG_CONFIG_DIR` is still read.
+- **Scripts**: `scripts/generator.py` (was `simple-ontology-generator.py`),
+  `mcp_bridge.py`, `model_chat.py` and `model_api.py` (were
+  `sog_bridge.py`, `sog_chat.py`, `sog_models.py`). Run the CLI as
+  `uv run python scripts/generator.py`.
+- The page sends `X-Semantic-Loom: 1` (was `X-Ontology-Canvas`) with its
+  API requests. XML catalogs mark their entries `id="semantic-loom"`.
+  PROV-O exports name the software agent "Semantic Loom".
+- The Python project is `semantic-loom`.
+- Unchanged: the agent skill `simple-ontology-generator` and its script
+  `scripts/generate.py`.
+
+### Model-assisted editing
+
+- **Ask** opens a frosted command panel at the bottom of the canvas. A
+  model configured in **Connections** answers questions about the open
+  projects and proposes changes. The model can use an OpenAI-compatible or
+  Anthropic API endpoint, with its own key and an optional
+  `reasoning_effort`. Settings and keys live in `~/.config/semantic-loom/`, never in
+  projects.
+- Nothing changes until you apply a proposal. Every action is planned and
+  checked first:
+  - structure and references;
+  - lint;
+  - SHACL, against the project's shapes and bound rule files.
+
+  A new or worse violation blocks the proposal. Remaining results need an
+  explicit confirm. A manual edit makes the proposal stale, and it is
+  rebuilt from the current drafts.
+- Proposals cover ontology terms, restrictions, metadata, namespaces,
+  project-owned SHACL shapes and instance data. One applied action is one
+  undo step.
+- **A follow-up request adds to a proposal you have not applied** (#57).
+  Before, a new proposal replaced the pending one, and the changes of the
+  earlier request were lost without notice. A correction after a blocked
+  check replaces only the current request's changes; `propose` with
+  `replace: true` drops all pending changes, for when you ask the model to
+  redo them. Changes a new proposal no longer has are struck through and
+  marked **dropped**.
+- **One proposal can change several open project tabs.** The changes are
+  grouped by project, checked against each other's proposed state, and
+  applied all or nothing. One IndexedDB transaction records them as a batch,
+  which is completed after a crash. A waiting proposal survives a page reload
+  and is checked again.
+- **External MCP clients.** Codex CLI, Claude Code or another client in your
+  own terminal can use the same tools: `session`, `search`, `read`,
+  `neighbors`, `rules`, `problems`, `propose`, `proposal`, `select` and
+  `discard`. They connect over `http://127.0.0.1:8765/mcp` with a token made
+  once in Connections; only its hash is stored. **Connect this page** picks
+  the tab the client works on.
+- The report and the command panel can be resized. History says why it is
+  disabled.
+
+### Instance data (ABox)
+
+- New datasets mint instances in a namespace of their own, not the
+  ontology's.
+- **Open instance data** with a file that also holds an ontology or shapes
+  asks what to open:
+  - add only its instance statements to the open project, binding its shapes
+    as a rule file;
+  - or open it as a new project.
+
+  Before, all of its statements became instance data.
+
+### SHACL
+
+- Importing a file keeps the SHACL the Shapes view cannot edit. Shapes with
+  `sh:sparql`, a blank-node shape that several shapes share and the like
+  go, whole, to a bound rule file, `<name>.unsupported-shacl.ttl`, so **Validate** still
+  runs them. Before, they were listed as not imported and dropped.
+- Validation results show IRIs and complex paths with prefixes, for example
+  `^bot:interfaceOf` and `(ex:a / ex:b)`, using the prefixes of the project,
+  the dataset and the rule files.
+- **Download** saves a bound rule file, to bind it again on another machine.
+- **Exports keep that SHACL** (#34). The Shapes, Ontology + shapes, Combined
+  and bundle exports write the shapes of the project's
+  `.unsupported-shacl.ttl` rule files with the editable ones, so import,
+  export and import again give the same graph. An export says which rule
+  file it left out when the browser lacks its text.
+- The Shapes view now edits most of SHACL Core, so far fewer shapes go to
+  the rule file:
+  - **property paths**: inverse, sequence, alternative and the `*`, `+`,
+    `?` modifiers, written in SPARQL path syntax (`^bot:interfaceOf`,
+    `ex:a / ex:b`) (#51);
+  - `sh:languageIn`, `sh:uniqueLang`, `sh:equals`, `sh:disjoint`,
+    `sh:lessThan`, `sh:lessThanOrEquals`, closed shapes with
+    `sh:ignoredProperties`, and `sh:order` and `sh:defaultValue`
+    (#52);
+  - value constraints on node shapes (datatype, class, node kind, pattern,
+    lengths, ranges, `in`, `hasValue`) (#53);
+  - references to named node shapes with `sh:node` and qualified value
+    shapes; deleting a referenced node shape asks first and names the shapes
+    that use it (#54);
+  - `sh:or`, `sh:and`, `sh:xone` and `sh:not` over nested anonymous shapes,
+    rows with a `_:` id shown under their parent (#55,
+    [ADR 0003](docs/adr/0003-nested-shacl-shapes.md)).
+
+  Renaming a property renames it inside paths. The model tools read and
+  propose the same columns.
+- A named node shape used through `sh:node` or a logical combination no
+  longer gets the warning that it has no target. `sh:order 1` (an integer)
+  imports into the sheets instead of the rule file.
+
+### Local server API
+
+- New:
+  - `POST /mcp` (Streamable HTTP, bearer token);
+  - `GET`/`PUT /api/models`, `POST /api/models/test`;
+  - the page bridge under `/api/bridge/` and `/api/chat/`.
+- `/api/import` also returns `counts.rules` and `rules`, the rule file's
+  Turtle.
+- The export endpoints accept `kept_shacl`, the Turtle texts of the
+  project's own rule files, and write them with the built shapes.
+- `/api/instance-data` returns `schema` (the parts and their Turtle) for a
+  file that holds an ontology or shapes.
+
+### Not supported yet
+
+- **SHACL-SPARQL and SHACL-AF** are not editable; they stay in rule files
+  and run from there. So does a blank-node shape that several shapes share.
+- **Provenance.** It records exported versions and actions, but not yet each
+  changed statement (#33).
+- **Large datasets.** "All" draws up to 500 nodes, and hub inspectors are
+  slow (#40, #41).
+- **Model access.** The panel uses a model API with your key; Codex and Claude
+  Code connect over MCP from your own terminal. ChatGPT plan access in the
+  page and an embedded Claude Code terminal are not planned.
+
 ## v0.3.0
 
 ### Instance data (ABox)

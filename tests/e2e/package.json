@@ -1,5 +1,5 @@
 {
-  "name": "ontology-canvas-e2e",
+  "name": "semantic-loom-e2e",
   "private": true,
   "description": "Browser end-to-end test of the ontology editor (gui/); run through tests/test_e2e.py",
   "scripts": {

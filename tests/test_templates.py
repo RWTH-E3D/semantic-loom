@@ -21,7 +21,7 @@ def _load(name: str, path: str):
     return module
 
 
-gen = _load("template_generator", "scripts/simple-ontology-generator.py")
+gen = _load("template_generator", "scripts/generator.py")
 build_template = _load("build_template", "scripts/build-template.py")
 
 
@@ -49,7 +49,7 @@ def test_templates_use_every_sheet():
 
 
 def test_empty_template_has_no_values():
-    """Blank rows would open in the Canvas as terms without an id."""
+    """Blank rows would open in Semantic Loom as terms without an id."""
     empty = _project("template")
     assert not any(empty["metadata"].values())
     assert all(empty[name] == [] for name in gen.ALL_SHEETS if name != "metadata")

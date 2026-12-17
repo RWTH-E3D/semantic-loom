@@ -45,7 +45,7 @@ const report = (page) => page.locator("#instance-report section.report");
     await page.locator(".instance-subject").first().waitFor();
     await pick(page, "Open", /^Bind SHACL rules/, RULES);
     await page.locator(".toast", { hasText: "Bound room-rules.ttl" }).waitFor();
-    const project = await page.evaluate(() => window.__ontologyCanvas.project);
+    const project = await page.evaluate(() => window.__semanticLoom.project);
     assert.equal(project.bound_rules.length, 1);
     assert.match(project.bound_rules[0].sha256, /^[0-9a-f]{64}$/);
     assert.ok(!JSON.stringify(project).includes("sh:minCount"), "the rule text is not in the project JSON");
@@ -123,8 +123,8 @@ const report = (page) => page.locator("#instance-report section.report");
     await page.locator(".toast", { hasText: "2 violations" }).waitFor();
 
     // 10. The project JSON opened elsewhere names the rule file and asks for it again.
-    const saved = await page.evaluate(() => window.__ontologyCanvas.project);
-    await page.evaluate((raw) => window.__ontologyCanvas.open(raw, "moved.json"), saved);
+    const saved = await page.evaluate(() => window.__semanticLoom.project);
+    await page.evaluate((raw) => window.__semanticLoom.open(raw, "moved.json"), saved);
     await page.getByRole("button", { name: "Shapes", exact: false }).first().click();
     const row = page.locator(".rule-row.missing", { hasText: "room-rules.ttl" });
     await row.waitFor();

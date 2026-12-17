@@ -25,7 +25,7 @@ def _module(name: str, filename: str):
     return module
 
 
-gen = _module("generator_bundle_tests", "simple-ontology-generator.py")
+gen = _module("generator_bundle_tests", "generator.py")
 server_module = _module("gui_server_bundle_tests", "gui-server.py")
 CATALOG_NS = "{urn:oasis:names:tc:entity:xmlns:xml:catalog}"
 
@@ -33,7 +33,7 @@ CATALOG_NS = "{urn:oasis:names:tc:entity:xmlns:xml:catalog}"
 def project(iri: str, prefix: str = "ex", **metadata):
     """A small valid project whose ontology IRI is iri."""
     return {
-        "format": "simple-ontology/1",
+        "format": "semantic-loom/1",
         "metadata": {"title": "Example", "prefix": prefix, "ontoIRI": iri, **metadata},
         "classes": [{"id": f"{prefix}:Room", "label_en": "Room"}],
     }
@@ -50,7 +50,7 @@ def post(value, *, raw: bytes | None = None, length: int | None = None, header=T
             self.path = "/api/bundle"
             self.headers = {"Content-Length": str(len(body) if length is None else length)}
             if header:
-                self.headers["X-Ontology-Canvas"] = "1"
+                self.headers["X-Semantic-Loom"] = "1"
             self.rfile = io.BytesIO(body)
             self.wfile = io.BytesIO()
             self.response_headers = {}
@@ -221,7 +221,7 @@ def test_one_invalid_project_blocks_the_whole_export():
 
 
 def test_project_without_ontology_iri_cannot_enter_bundle():
-    status, _, body = post(bundle(("empty.json", {"format": "simple-ontology/1", "classes": []})))
+    status, _, body = post(bundle(("empty.json", {"format": "semantic-loom/1", "classes": []})))
     assert status == 400 and "Ontology IRI is required" in error(body)
 
 
@@ -267,7 +267,7 @@ def test_other_endpoints_still_work():
         class MemoryHandler:
             _send_json = server_module.Handler._send_json
             path = endpoint
-            headers = {"Content-Length": str(len(body)), "X-Ontology-Canvas": "1"}
+            headers = {"Content-Length": str(len(body)), "X-Semantic-Loom": "1"}
             rfile = io.BytesIO(body)
             wfile = io.BytesIO()
             response_headers: dict = {}

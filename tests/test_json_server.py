@@ -30,7 +30,7 @@ def _module(name: str, filename: str):
     return module
 
 
-gen = _module("generator_json_tests", "simple-ontology-generator.py")
+gen = _module("generator_json_tests", "generator.py")
 server_module = _module("gui_server_tests", "gui-server.py")
 EX = "https://example.org/onto/"
 
@@ -38,7 +38,7 @@ EX = "https://example.org/onto/"
 def project(**changes):
     """Make a small valid JSON project."""
     return {
-        "format": "simple-ontology/1",
+        "format": "semantic-loom/1",
         "metadata": {"title": "Example", "prefix": "ex", "ontoIRI": EX,
                      "versionInfo": "1.0", "createdOn": "2025-01-01"},
         "classes": [{"id": "ex:Room", "parent": ["ex:Space"],
@@ -133,7 +133,7 @@ def test_json_shape_format_and_dispatch(tmp_path):
     value["layout"] = {"nodes": {}}
     value["unknown"] = 42
     assert len(gen.build(save_json(tmp_path, value))) > 0
-    value["format"] = "simple-ontology/2"
+    value["format"] = "semantic-loom/2"
     with pytest.raises(ValueError, match="Unsupported format"):
         gen.build_from_json(save_json(tmp_path, value))
     for bad in ([], {"classes": {}}, {"classes": [17]}, {"metadata": []}):
@@ -193,7 +193,7 @@ def running_server():
 
 def post(base, endpoint, value, *, canvas_header=True, headers=None):
     body = value if isinstance(value, bytes) else json.dumps(value).encode("utf-8")
-    request_headers = {"X-Ontology-Canvas": "1"} if canvas_header else {}
+    request_headers = {"X-Semantic-Loom": "1"} if canvas_header else {}
     request_headers.update(headers or {})
     if base is None:
         class MemoryHandler:
@@ -418,7 +418,7 @@ def test_gui_server_requires_canvas_header_and_uses_parsed_path():
         for endpoint in ("/api/validate", "/api/ttl", "/api/import?format=ttl"):
             status, headers, body = post(base, endpoint, project(), canvas_header=False)
             assert status == 403
-            assert json.loads(body) == {"error": "missing X-Ontology-Canvas header"}
+            assert json.loads(body) == {"error": "missing X-Semantic-Loom header"}
             assert "Access-Control-Allow-Origin" not in headers
         status, headers, body = post(base, "/api/validate?x=1", project())
         assert status == 200

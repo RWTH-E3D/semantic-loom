@@ -30,7 +30,7 @@ const PROJECT = {
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(process.env.BASE_URL);
-    await page.evaluate((raw) => window.__ontologyCanvas.open(raw, "building.json"), PROJECT);
+    await page.evaluate((raw) => window.__semanticLoom.open(raw, "building.json"), PROJECT);
     const chooser = page.waitForEvent("filechooser");
     await page.getByRole("button", { name: "Open", exact: true }).click();
     await page.getByRole("menuitem", { name: /^Open instance data/ }).click();
@@ -40,7 +40,7 @@ const PROJECT = {
     const badges = page.locator(".instance-subject .count-badge");
     const toast = page.locator("#toast");
     const toastWith = (text) => page.locator("#toast", { hasText: text }).waitFor();
-    const view = (v) => page.evaluate((x) => window.__ontologyCanvas.setView(x), v);
+    const view = (v) => page.evaluate((x) => window.__semanticLoom.setView(x), v);
 
     // A report: Room101 has no location.
     await page.locator("#instance-validate").click();
@@ -70,7 +70,7 @@ const PROJECT = {
     // 3. Undoing the rule change brings the report back to current; it is not blocked.
     await page.keyboard.press("Escape");
     await page.locator("#undo-btn").click();
-    await page.waitForFunction(() => window.__ontologyCanvas.project.property_shapes[0].minCount === "1");
+    await page.waitForFunction(() => window.__semanticLoom.project.property_shapes[0].minCount === "1");
     assert.equal(await badges.count(), 1, "the rules are as they were at the run");
 
     // 4. Deleting a class the data uses: named, with its uses; then undo and redo.
@@ -78,10 +78,10 @@ const PROJECT = {
     await page.click('[data-node="ex:Window"]');
     await page.keyboard.press("Delete");
     await toastWith("No longer defined in the TBox, but used by instance data: ex:Window (1 use). See Problems.");
-    assert.equal((await page.evaluate(() => window.__ontologyCanvas.project.classes)).length, 1, "the edit is not blocked");
+    assert.equal((await page.evaluate(() => window.__semanticLoom.project.classes)).length, 1, "the edit is not blocked");
     await page.evaluate(() => { document.getElementById("toast").hidden = true; });
     await page.locator("#undo-btn").click();
-    await page.waitForFunction(() => window.__ontologyCanvas.project.classes.length === 2);
+    await page.waitForFunction(() => window.__semanticLoom.project.classes.length === 2);
     assert.ok(await toast.isHidden(), "the undo restores the term: nothing to say");
     await page.locator("#redo-btn").click();
     await toastWith("No longer defined in the TBox, but used by instance data: ex:Window (1 use)");

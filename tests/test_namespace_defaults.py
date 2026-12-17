@@ -6,7 +6,7 @@ import pytest
 from rdflib import URIRef
 from rdflib.namespace import RDF, OWL
 
-spec = importlib.util.spec_from_file_location('namespace_generator', Path(__file__).resolve().parents[1] / 'scripts/simple-ontology-generator.py')
+spec = importlib.util.spec_from_file_location('namespace_generator', Path(__file__).resolve().parents[1] / 'scripts/generator.py')
 gen = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gen)
 

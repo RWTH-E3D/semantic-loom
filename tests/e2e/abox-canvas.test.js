@@ -12,7 +12,7 @@ const SHOTS = process.env.SHOT_DIR || "";
 if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
 
 const card = (page, local) => page.locator(`.inode[data-id="${EX}${local}"]`);
-const state = (page) => page.evaluate(() => window.__ontologyCanvas.instances());
+const state = (page) => page.evaluate(() => window.__semanticLoom.instances());
 const history = async (page) => Number((await page.locator("#undo-btn").getAttribute("title")).match(/· (\d+)\/20/)?.[1] ?? 0);
 
 /** A point of the instance canvas with nothing on it. */
@@ -54,7 +54,7 @@ async function dragLink(page, from, to) {
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(process.env.BASE_URL);
-    await page.evaluate((raw) => window.__ontologyCanvas.open(raw, "building.json"), TBOX);
+    await page.evaluate((raw) => window.__semanticLoom.open(raw, "building.json"), TBOX);
     const chooser = page.waitForEvent("filechooser");
     await page.getByRole("button", { name: "Open", exact: true }).click();
     await page.getByRole("menuitem", { name: /^Open instance data/ }).click();
@@ -87,7 +87,7 @@ async function dragLink(page, from, to) {
     assert.equal(await history(page), 2);
     assert.ok(await card(page, "Room200").isVisible(), "the linked card stays");
     assert.ok(await page.locator(".elabel", { hasText: "ex:locatedIn" }).first().isVisible());
-    const linked = await page.evaluate((ex) => window.__ontologyCanvas.instances(), EX);
+    const linked = await page.evaluate((ex) => window.__semanticLoom.instances(), EX);
     assert.equal(linked.selected, `${EX}Room200`);
 
     // 3. Drag Storey1 onto empty space: choose ex:partOf, the new instance gets its range class.

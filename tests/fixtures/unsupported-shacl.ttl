@@ -1,0 +1,21 @@
+@prefix ex: <https://example.org/onto#> .
+@prefix bot: <https://w3id.org/bot#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix data: <https://example.org/data#> .
+
+# Issue #50: the property shape with SHACL-SPARQL cannot be edited in Semantic Loom; it runs from a bound rule file.
+<https://example.org/onto> a owl:Ontology .
+ex:Element a owl:Class .
+ex:Interface a owl:Class .
+bot:interfaceOf a owl:ObjectProperty .
+ex:name a owl:DatatypeProperty .
+
+ex:ElementShape a sh:NodeShape ; sh:targetClass ex:Element ;
+    sh:property [ sh:path ex:name ; sh:minCount 1 ] ,
+                [ sh:path [ sh:inversePath bot:interfaceOf ] ; sh:minCount 2 ;
+                  sh:message "An element needs two interfaces."@en ;
+                  sh:sparql [ a sh:SPARQLConstraint ; sh:select "SELECT $this WHERE { $this <urn:loom:never> ?x }" ] ] .
+
+data:door a ex:Element ; ex:name "Door" .
+data:i1 a ex:Interface ; bot:interfaceOf data:door .

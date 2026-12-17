@@ -48,7 +48,7 @@ async function bind(page, name, text) {
       };
     });
     await page.goto(process.env.BASE_URL);
-    await page.evaluate((iri) => window.__ontologyCanvas.load({
+    await page.evaluate((iri) => window.__semanticLoom.load({
       metadata: { ontoIRI: iri, defaultPrefix: "ex", prefixes: [`ex=${iri}`], title: "Família 家族" },
       classes: [{ id: "ex:Parent", equivalentTo: ["ex:Guardian"] }, { id: "ex:Guardian" }, { id: "ex:Person" }],
     }), EX);
@@ -132,7 +132,7 @@ async function bind(page, name, text) {
     assert.equal(await type.inputValue(), "ex:Person");
 
     const family = JSON.parse(await fs.readFile("../fixtures/family-reasoning.json", "utf8"));
-    await page.evaluate((project) => window.__ontologyCanvas.load(project), family);
+    await page.evaluate((project) => window.__semanticLoom.load(project), family);
     await bind(page, "grandchildren.ttl", await fs.readFile("../fixtures/family-reasoning.ttl", "utf8"));
     await page.locator(`.instance-subject[aria-label="${EX}Elena"]`).click();
     await run.click();
@@ -156,7 +156,7 @@ async function bind(page, name, text) {
     }
     assert.match(await page.locator("path.iedge:not(.inferred):not(.fold)[marker-end]").first().getAttribute("d"), straight);
     delete family.object_properties.find((p) => p.id === "ex:hasGrandchild").inverseOf;
-    await page.evaluate((project) => window.__ontologyCanvas.load(project), family);
+    await page.evaluate((project) => window.__semanticLoom.load(project), family);
     await bind(page, "one-way.ttl", await fs.readFile("../fixtures/family-reasoning.ttl", "utf8"));
     await page.locator(`.instance-subject[aria-label="${EX}Elena"]`).click();
     await run.click();

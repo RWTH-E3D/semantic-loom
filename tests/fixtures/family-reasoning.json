@@ -1,5 +1,5 @@
 {
-  "format": "simple-ontology/1",
+  "format": "semantic-loom/1",
   "metadata": {
     "title": "Family",
     "ontoIRI": "https://example.org/family",

@@ -26,7 +26,7 @@ async function openInstanceData(page, file) {
   await (await chooser).setFiles(file);
 }
 
-const state = (page) => page.evaluate(() => window.__ontologyCanvas.instances());
+const state = (page) => page.evaluate(() => window.__semanticLoom.instances());
 const node = (page, label) => page.locator(".inode:not(.fold)", { has: page.locator(".inode-title", { hasText: new RegExp(`^${label}$`) }) });
 const graphLabels = (page) => page.locator("#instance-world .inode-title").allInnerTexts();
 
@@ -78,7 +78,7 @@ const graphLabels = (page) => page.locator("#instance-world .inode-title").allIn
 
     // 3. Double-click makes it the focus; IRIs the dataset only refers to stay visible.
     await node(page, "Room101").dblclick();
-    await page.waitForFunction(() => window.__ontologyCanvas.instances().focus.endsWith("#Room101"));
+    await page.waitForFunction(() => window.__semanticLoom.instances().focus.endsWith("#Room101"));
     const unknown = node(page, "FacilityTeam");
     assert.ok(await unknown.isVisible(), "unknown IRI drawn");
     assert.match(await unknown.getAttribute("class"), /external/);
@@ -98,9 +98,9 @@ const graphLabels = (page) => page.locator("#instance-world .inode-title").allIn
 
     // 5. Bind the same data to an ontology: Room101 -> class Room -> Room101 restores the graph.
     // Start empty: close every project so the reload restores nothing.
-    await page.evaluate(() => { window.confirm = () => true; const n = window.__ontologyCanvas.docs().length; for (let i = 0; i < n; i++) window.__ontologyCanvas.close(0); });
+    await page.evaluate(() => { window.confirm = () => true; const n = window.__semanticLoom.docs().length; for (let i = 0; i < n; i++) window.__semanticLoom.close(0); });
     await page.reload();
-    await page.evaluate((raw) => window.__ontologyCanvas.open(raw, "building.json"), TBOX);
+    await page.evaluate((raw) => window.__semanticLoom.open(raw, "building.json"), TBOX);
     await openInstanceData(page, BUILDING_A);
     await page.locator(".inode.focus").waitFor();
     assert.ok(await node(page, "Storey1").locator(".ctype.defined", { hasText: "ex:Storey" }).isVisible(), "a TBox class in a card links to the TBox");
@@ -140,7 +140,7 @@ const graphLabels = (page) => page.locator("#instance-world .inode-title").allIn
 
     // 6. A second dataset: the active target is named, each keeps its view, no content revision changes.
     await openInstanceData(page, BUILDING_B);
-    await page.waitForFunction(() => window.__ontologyCanvas.instances().active === 1);
+    await page.waitForFunction(() => window.__semanticLoom.instances().active === 1);
     assert.equal(await page.locator("#instance-target").innerText(), "abox-building-b.ttl");
     assert.equal(await page.locator('#dataset-list [aria-current="true"]').getAttribute("data-dataset"), "abox-building-b.ttl");
     assert.ok(await node(page, "StoreyB1").isVisible());
@@ -158,7 +158,7 @@ const graphLabels = (page) => page.locator("#instance-world .inode-title").allIn
     const back = await state(page);
     assert.deepEqual({ ...back, active: 0, datasets: undefined }, { ...before, active: 0, datasets: undefined }, "dataset A's view restored");
     assert.deepEqual(back.datasets.map((d) => d.revision), [0, 0], "viewing never changes content revisions");
-    const docs = await page.evaluate(() => window.__ontologyCanvas.docs());
+    const docs = await page.evaluate(() => window.__semanticLoom.docs());
     assert.equal(docs.length, 1, "datasets bind to the open project rather than opening tabs");
     assert.equal(docs[0].fileName, "building.json");
     assert.equal(docs[0].dirty, false, "binding and browsing leave the ontology unchanged");
@@ -168,7 +168,7 @@ const graphLabels = (page) => page.locator("#instance-world .inode-title").allIn
     fs.writeFileSync(many, "@prefix ex: <https://example.org/many#> .\n" +
       Array.from({ length: 230 }, (_, i) => `ex:item${String(i).padStart(3, "0")} a ex:Item ; ex:next ex:item${String(i + 1).padStart(3, "0")} .`).join("\n") + "\n");
     // Start empty: close every project so the reload restores nothing.
-    await page.evaluate(() => { window.confirm = () => true; const n = window.__ontologyCanvas.docs().length; for (let i = 0; i < n; i++) window.__ontologyCanvas.close(0); });
+    await page.evaluate(() => { window.confirm = () => true; const n = window.__semanticLoom.docs().length; for (let i = 0; i < n; i++) window.__semanticLoom.close(0); });
     await page.reload();
     await openInstanceData(page, many);
     await page.locator(".inode.focus").waitFor();

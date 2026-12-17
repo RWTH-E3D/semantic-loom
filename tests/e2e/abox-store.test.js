@@ -45,7 +45,7 @@ async function nextWrite(page, before) {
 }
 /** What the database holds: its version, and per store the keys (records of nodes counted per dataset). */
 const dump = (page) => page.evaluate(() => new Promise((resolve, reject) => {
-  const req = indexedDB.open("ontology-canvas-abox");
+  const req = indexedDB.open("semantic-loom-abox");
   req.onerror = () => reject(req.error);
   req.onsuccess = () => {
     const db = req.result, out = { version: db.version, stores: [...db.objectStoreNames] };
@@ -77,7 +77,7 @@ const subjectOrder = (page) => page.locator(".instance-subject").evaluateAll((el
     await page.locator('[data-dataset="abox-building-a.ttl"][aria-current="true"]').waitFor();
     const second = await nextWrite(page, n);
     let db = await dump(page);
-    assert.equal(db.version, 3);
+    assert.equal(db.version, 4);
     assert.equal(db.docs.length, 1);
     assert.equal(db.docs[0].datasets.length, 2, "one header lists both datasets");
     assert.equal(db.fileKeys.length, 2, "each original file is kept");
@@ -107,7 +107,7 @@ const subjectOrder = (page) => page.locator(".instance-subject").evaluateAll((el
     // 4. A version-1 record (one per project, whole datasets) is split when the page opens the database.
     await page.waitForTimeout(800);  // the write after the export
     await page.evaluate(() => new Promise((resolve, reject) => {
-      const req = indexedDB.open("ontology-canvas-abox");
+      const req = indexedDB.open("semantic-loom-abox");
       req.onsuccess = () => {
         const db = req.result, tx = db.transaction(["docs", "datasets", "files", "nodes", "log"], "readonly"), got = {};
         tx.objectStore("docs").getAll().onsuccess = (e) => { got.docs = e.target.result; };
@@ -127,9 +127,9 @@ const subjectOrder = (page) => page.locator(".instance-subject").evaluateAll((el
                 order: nodes.map((x) => x.id), labelCounts: new Map(), keys: new Set() };
             }),
           }));
-          const del = indexedDB.deleteDatabase("ontology-canvas-abox");
+          const del = indexedDB.deleteDatabase("semantic-loom-abox");
           del.onsuccess = () => {
-            const open = indexedDB.open("ontology-canvas-abox", 1);
+            const open = indexedDB.open("semantic-loom-abox", 1);
             open.onupgradeneeded = () => open.result.createObjectStore("docs");
             open.onsuccess = () => {
               const t = open.result.transaction("docs", "readwrite");
@@ -146,7 +146,7 @@ const subjectOrder = (page) => page.locator(".instance-subject").evaluateAll((el
     await subject(page, "room-101").waitFor();
     assert.equal(await exportInstanceTtl(page, path.join(OUT, "after-migration.ttl")), before, "the migrated dataset is unchanged");
     db = await dump(page);
-    assert.equal(db.version, 3);
+    assert.equal(db.version, 4);
     assert.equal(db.docs[0].datasets.length, 2);
     assert.ok(db.docs[0].datasets.every((id) => typeof id === "string"), "the header lists dataset ids");
     assert.equal(db.nodeKeys.length, nodesBefore, "the nodes were split into buckets");

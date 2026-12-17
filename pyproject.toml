@@ -1,7 +1,7 @@
 [project]
-name = "simple-ontology-generator"
-version = "0.3.0"
-description = "A visual editor (Simple Ontology Canvas) and an agent skill for building OWL ontologies"
+name = "semantic-loom"
+version = "0.4.0"
+description = "Semantic Loom: a visual editor for OWL ontologies, SHACL shapes and instance data, with model-assisted editing, and an agent skill"
 authors = [
     {name = "Minsheng Xu", email = "xu@e3d.rwth-aachen.de"}
 ]

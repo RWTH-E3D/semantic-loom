@@ -40,14 +40,14 @@
 
 | 用途 | 蓝底版 | 白底版 |
 |---|---|---|
-| 底板 | `#2554C7`（SOG 主色） | `#FFFFFF` |
+| 底板 | `#2554C7`（主色） | `#FFFFFF` |
 | 色带（外 → 内） | `#2C5CCF` `#3466D7` `#3F71DE` | `#F3F6FE` `#E8EEFD` `#DAE4FB` |
 | 中心节点 | `#FFFFFF` | `#1A3E99` |
 | 点题节点 | `#7FE3EC` | `#19B3C4` |
 
 ## 需要注意
 
-- `site.webmanifest` 的 `name` 和 `short_name` 是 “Simple Ontology Canvas” 和 “Canvas”，与页面标题和顶栏一致。
+- `site.webmanifest` 的 `name` 和 `short_name` 是 “Semantic Loom” 和 “Loom”，与页面标题和顶栏一致。
 - 工具栏符号在 24 px、普通分辨率屏幕上外圈细节较密，高分辨率屏幕上更清楚。
 - `build.py` 是生成整套素材的脚本。改了颜色或坐标后重新运行（需要 `rsvg-convert` 和 Python 的 Pillow），所有 PNG、ICO 会一起更新。
 

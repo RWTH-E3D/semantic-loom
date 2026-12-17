@@ -48,7 +48,7 @@ async function pick(page, item, file) {
     const inspector = page.locator("#instance-inspector");
     const gate = inspector.locator(".gate");
     const apply = inspector.locator(".editor-apply");
-    const revision = () => page.evaluate(() => window.__ontologyCanvas.instances().datasets[0].revision);
+    const revision = () => page.evaluate(() => window.__semanticLoom.instances().datasets[0].revision);
     const select = async (local) => {
       await page.locator(`.instance-subject[aria-label="${EX}${local}"]`).click();
       await inspector.locator(".editor").waitFor();

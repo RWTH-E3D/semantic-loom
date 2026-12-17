@@ -37,11 +37,11 @@ async function drop(page, file) {
     assert.equal(await page.locator(".import-dialog, dialog[open]").count(), 0, "no ontology import error");
 
     // 2. TBox view: an ontology file still opens as a project in a new tab.
-    const before = (await page.evaluate(() => window.__ontologyCanvas.docs())).length;
+    const before = (await page.evaluate(() => window.__semanticLoom.docs())).length;
     await page.getByRole("button", { name: "TBox", exact: true }).click();
     await drop(page, TBOX);
-    await page.waitForFunction((n) => window.__ontologyCanvas.docs().length > n, before);
-    const docs = await page.evaluate(() => window.__ontologyCanvas.docs());
+    await page.waitForFunction((n) => window.__semanticLoom.docs().length > n, before);
+    const docs = await page.evaluate(() => window.__semanticLoom.docs());
     assert.equal(docs.find((d) => d.active).ontoIRI, "https://example.org/onto/bldg/", JSON.stringify(docs));
 
     assert.deepEqual(errors, []);

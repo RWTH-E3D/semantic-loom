@@ -5,7 +5,7 @@ from pathlib import Path
 from rdflib import URIRef
 from rdflib.namespace import RDFS
 
-spec = importlib.util.spec_from_file_location('domain_generator', Path(__file__).resolve().parents[1] / 'scripts/simple-ontology-generator.py')
+spec = importlib.util.spec_from_file_location('domain_generator', Path(__file__).resolve().parents[1] / 'scripts/generator.py')
 gen = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gen)
 

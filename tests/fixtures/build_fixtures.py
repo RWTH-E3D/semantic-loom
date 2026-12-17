@@ -173,7 +173,7 @@ def write_workbook(sheets: dict[str, list[dict]], path: Path) -> None:
 
 
 def main() -> int:
-    spec = importlib.util.spec_from_file_location("fixture_generator", ROOT / "scripts/simple-ontology-generator.py")
+    spec = importlib.util.spec_from_file_location("fixture_generator", ROOT / "scripts/generator.py")
     gen = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gen)
     for name, sheets in PROJECTS.items():

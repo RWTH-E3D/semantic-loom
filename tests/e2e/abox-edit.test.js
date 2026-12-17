@@ -50,8 +50,8 @@ const history = async (page) => Number((await page.locator("#undo-btn").getAttri
 async function forgetAll(page) {
   const accept = (d) => d.accept();
   page.on("dialog", accept);
-  const n = (await page.evaluate(() => window.__ontologyCanvas.docs())).length;
-  for (let i = 0; i < n; i++) await page.evaluate(() => window.__ontologyCanvas.close(0));
+  const n = (await page.evaluate(() => window.__semanticLoom.docs())).length;
+  for (let i = 0; i < n; i++) await page.evaluate(() => window.__semanticLoom.close(0));
   page.off("dialog", accept);
   await page.waitForTimeout(300);
   await page.reload();
@@ -203,14 +203,16 @@ async function createInstance(page, curie, cls) {
     // 9. A TBox without instance data: start an ABox by hand from a class.
     // Close every project first, so the reload starts empty.
     await forgetAll(page);
-    await page.evaluate((raw) => window.__ontologyCanvas.open(raw, "building.json"), TBOX);
+    await page.evaluate((raw) => window.__semanticLoom.open(raw, "building.json"), TBOX);
     await page.locator("#ontology-terms .term", { hasText: /^ex:Room/ }).first().click();
     await page.locator("#inspector").getByRole("button", { name: "+ New instance" }).click();
     assert.equal(await page.locator("#new-instance-class").inputValue(), "ex:Room", "the class is filled in");
-    assert.equal(await page.locator("#new-instance-iri").inputValue(), "ex:");
-    await page.locator("#new-instance-iri").fill("ex:room-201");
+    // A new dataset has its own instance namespace (issue #42).
+    assert.equal(await page.locator("#new-instance-iri").inputValue(), "inst:");
+    assert.equal(await page.locator("#new-instance-ns").inputValue(), "https://example.org/building/id/");
+    await page.locator("#new-instance-iri").fill("inst:room-201");
     await page.locator("#new-instance-iri").press("Enter");
-    await subject(page, "room-201").waitFor();
+    await page.locator('.instance-subject[aria-label="https://example.org/building/id/room-201"]').waitFor();
     assert.equal(await page.locator(".dataset").first().getAttribute("data-dataset"), "building-abox.ttl");
     await inspector(page).getByRole("button", { name: "+ Value" }).click();
     await inspector(page).getByLabel("Predicate").fill("ex:area");
@@ -219,7 +221,7 @@ async function createInstance(page, curie, cls) {
     await applyBtn(page).click();
     await shot("05-new-dataset-from-tbox.png");
     const fresh = await exportInstanceTtl(page, path.join(OUT, "new.ttl"));
-    assert.equal(fresh, '@prefix ex: <https://example.org/building#> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\nex:room-201 a ex:Room ;\n    ex:area "18.50"^^xsd:decimal .\n',
+    assert.equal(fresh, '@prefix ex: <https://example.org/building#> .\n@prefix inst: <https://example.org/building/id/> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\ninst:room-201 a ex:Room ;\n    ex:area "18.50"^^xsd:decimal .\n',
       "only the prefixes in use are declared");
     // + beside Datasets starts another empty dataset of the project; the Open menu only opens files.
     assert.equal(await page.getByRole("menuitem", { name: /^New instance data/ }).count(), 0, "Open has no New item");
@@ -246,7 +248,7 @@ async function createInstance(page, curie, cls) {
     await openInstanceData(page, FIXTURE);
     const cardId = await page.locator(".inode:not(.fold):not(.selected)").first().getAttribute("data-id");
     const card = page.locator(`.inode[data-id="${cardId}"]`);
-    const selected = await page.evaluate(() => window.__ontologyCanvas.instances().selected);
+    const selected = await page.evaluate(() => window.__semanticLoom.instances().selected);
     const b0 = await card.boundingBox();
     await page.mouse.move(b0.x + 30, b0.y + 12);
     await page.mouse.down();
@@ -254,14 +256,14 @@ async function createInstance(page, curie, cls) {
     await page.mouse.up();
     const b1 = await card.boundingBox();
     assert.ok(b1.x - b0.x > 50 && b1.y - b0.y > 40, `the card moved: ${JSON.stringify([b0, b1])}`);
-    assert.equal(await page.evaluate(() => window.__ontologyCanvas.instances().selected), selected, "a drag does not select");
+    assert.equal(await page.evaluate(() => window.__semanticLoom.instances().selected), selected, "a drag does not select");
     await page.getByRole("button", { name: "Re-layout" }).click();
     const b2 = await card.boundingBox();
     assert.ok(Math.abs(b2.x - b0.x) < 2 && Math.abs(b2.y - b0.y) < 2, "Re-layout restores the automatic place");
 
     // 12. Alignment with the TBox: reported, not blocking; unrelated data asks first.
     await forgetAll(page);
-    await page.evaluate((raw) => window.__ontologyCanvas.open(raw, "building.json"), TBOX);
+    await page.evaluate((raw) => window.__semanticLoom.open(raw, "building.json"), TBOX);
     const chooser2 = page.waitForEvent("filechooser");
     await page.getByRole("button", { name: "Open", exact: true }).click();
     await page.getByRole("menuitem", { name: /^Open instance data/ }).click();
@@ -310,21 +312,21 @@ async function createInstance(page, curie, cls) {
 
     // 15. Bound datasets are kept in the browser: a reload brings them back,
     // edits and view included, and returns to the ABox view.
-    await page.evaluate(() => window.__ontologyCanvas.setView("instances"));
+    await page.evaluate(() => window.__semanticLoom.setView("instances"));
     await subject(page, "r2").click();
-    const kept = await page.evaluate(() => window.__ontologyCanvas.instances());
+    const kept = await page.evaluate(() => window.__semanticLoom.instances());
     await page.waitForTimeout(700);  // the store is written shortly after a change
     await page.reload();
     await subject(page, "r2").waitFor();
-    assert.equal(await page.evaluate(() => window.__ontologyCanvas.view()), "instances");
-    const back = await page.evaluate(() => window.__ontologyCanvas.instances());
+    assert.equal(await page.evaluate(() => window.__semanticLoom.view()), "instances");
+    const back = await page.evaluate(() => window.__semanticLoom.instances());
     assert.deepEqual(back.datasets.map((d) => [d.name, d.triples]), kept.datasets.map((d) => [d.name, d.triples]));
     assert.equal(back.selected, `${EX}r2`);
     const reExport = await exportInstanceTtl(page, path.join(OUT, "owl-style-reloaded.ttl"));
     assert.match(reExport, /ex:r2 a owl:NamedIndividual, ex:Room \./, "the edit survives the reload");
     // Closing the project forgets its datasets.
     await forgetAll(page);
-    assert.equal((await page.evaluate(() => window.__ontologyCanvas.instances())).datasets.length, 0, "a closed project's data is gone");
+    assert.equal((await page.evaluate(() => window.__semanticLoom.instances())).datasets.length, 0, "a closed project's data is gone");
 
     assert.deepEqual(errors, []);
     console.log("PASS ABox editing: draft/apply, errors block, create/delete, 20-step history per project, edited export round-trip");

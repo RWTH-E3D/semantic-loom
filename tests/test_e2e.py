@@ -74,7 +74,7 @@ def _module(name: str, filename: str):
 @pytest.mark.skipif(bool(_SKIP), reason=_SKIP)
 def test_editor_end_to_end(tmp_path):
     assert not _LAUNCH_ERROR, _LAUNCH_ERROR
-    gen = _module("generator_e2e", "simple-ontology-generator.py")
+    gen = _module("generator_e2e", "generator.py")
     server_module = _module("gui_server_e2e", "gui-server.py")
     tbox_json = tmp_path / "tbox.json"
     assert gen.main([str(ROOT / "tests/fixtures/tbox.xlsx"), str(tbox_json)]) == 0
@@ -195,6 +195,25 @@ def test_shacl_shapes_view():
     try:
         run = subprocess.run(
             [NODE, "shacl-shapes.test.js"], cwd=E2E,
+            env={**os.environ, "BASE_URL": f"http://127.0.0.1:{server.server_port}/"},
+            capture_output=True, text=True, timeout=180)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+@pytest.mark.skipif(bool(_SKIP), reason=_SKIP)
+def test_nested_shapes_view():
+    assert not _LAUNCH_ERROR, _LAUNCH_ERROR
+    server_module = _module("gui_server_nested_shapes", "gui-server.py")
+    server = server_module.create_server(0, {})
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        run = subprocess.run(
+            [NODE, "nested-shapes.test.js"], cwd=E2E,
             env={**os.environ, "BASE_URL": f"http://127.0.0.1:{server.server_port}/"},
             capture_output=True, text=True, timeout=180)
     finally:
@@ -398,7 +417,7 @@ def test_abox_provenance(tmp_path):
         agent = prov.value(activity, PROV.wasAssociatedWith)
         assert (agent, RDF.type, PROV.SoftwareAgent) in prov
     label1 = str(prov.value(prov.value(v1, PROV.wasGeneratedBy), RDFS.label))
-    assert label1 == "Edited in Simple Ontology Generator: 1 action, 1 undo, 1 redo", label1
+    assert label1 == "Edited in Semantic Loom: 1 action, 1 undo, 1 redo", label1
     # The dataset itself holds no provenance.
     for name in ("v1.ttl", "v2.ttl"):
         assert not any(str(p).startswith(str(PROV)) for p in Graph().parse(out / name, format="turtle").predicates())
@@ -532,6 +551,42 @@ def test_tbox_impact(tmp_path):
     assert run.returncode == 0, run.stdout + run.stderr
 
 
+@pytest.mark.skipif(bool(_SKIP), reason=_SKIP)
+def test_instance_namespace(tmp_path):
+    """Issue #42: instance data has its own namespace by default."""
+    assert not _LAUNCH_ERROR, _LAUNCH_ERROR
+    server_module = _module("gui_server_instance_ns", "gui-server.py")
+    server = server_module.create_server(0, {})
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        env = {**os.environ, "BASE_URL": f"http://127.0.0.1:{server.server_port}/", "OUT_DIR": str(tmp_path / "instance-ns")}
+        run = subprocess.run([NODE, "instance-namespace.test.js"], cwd=E2E, env=env, capture_output=True, text=True, timeout=240)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+@pytest.mark.skipif(bool(_SKIP), reason=_SKIP)
+def test_mcp_session(tmp_path):
+    """Issue #27: a deterministic MCP client proposes changes that the user confirms."""
+    assert not _LAUNCH_ERROR, _LAUNCH_ERROR
+    server_module = _module("gui_server_mcp_session", "gui-server.py")
+    server = server_module.create_server(0, {})
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        env = {**os.environ, "BASE_URL": f"http://127.0.0.1:{server.server_port}/", "OUT_DIR": str(tmp_path / "mcp-session")}
+        run = subprocess.run([NODE, "mcp-session.test.js"], cwd=E2E, env=env, capture_output=True, text=True, timeout=240)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
 def test_app_version_matches_pyproject():
     """The version the GUI writes into provenance files is the package version."""
     import re
@@ -563,6 +618,60 @@ def test_abox_canvas_editing():
 
 
 @pytest.mark.skipif(bool(_SKIP), reason=_SKIP)
+def test_unsupported_shacl_import(tmp_path):
+    """Issue #50: SHACL the sheets cannot hold runs from a bound rule file after import."""
+    assert not _LAUNCH_ERROR, _LAUNCH_ERROR
+    server_module = _module("gui_server_unsupported_shacl", "gui-server.py")
+    server = server_module.create_server(0, {})
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        env = {**os.environ, "BASE_URL": f"http://127.0.0.1:{server.server_port}/", "OUT_DIR": str(tmp_path / "out")}
+        run = subprocess.run([NODE, "unsupported-shacl.test.js"], cwd=E2E, env=env, capture_output=True, text=True, timeout=180)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+@pytest.mark.skipif(bool(_SKIP), reason=_SKIP)
+def test_shacl_paths():
+    """Issue #51: property paths in the Shapes view: edit, live checks, rename, validate."""
+    assert not _LAUNCH_ERROR, _LAUNCH_ERROR
+    server_module = _module("gui_server_shacl_paths", "gui-server.py")
+    server = server_module.create_server(0, {})
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        env = {**os.environ, "BASE_URL": f"http://127.0.0.1:{server.server_port}/"}
+        run = subprocess.run([NODE, "shacl-paths.test.js"], cwd=E2E, env=env, capture_output=True, text=True, timeout=180)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+@pytest.mark.skipif(bool(_SKIP), reason=_SKIP)
+def test_abox_mixed_open():
+    """Issue #56: a mixed file opened as instance data asks what to open."""
+    assert not _LAUNCH_ERROR, _LAUNCH_ERROR
+    server_module = _module("gui_server_abox_mixed", "gui-server.py")
+    server = server_module.create_server(0, {})
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        env = {**os.environ, "BASE_URL": f"http://127.0.0.1:{server.server_port}/"}
+        run = subprocess.run([NODE, "abox-mixed-open.test.js"], cwd=E2E, env=env, capture_output=True, text=True, timeout=180)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+@pytest.mark.skipif(bool(_SKIP), reason=_SKIP)
 def test_mixed_import(tmp_path):
     """Issue #24: a mixed Turtle file is previewed, split, exported separately and combined."""
     assert not _LAUNCH_ERROR, _LAUNCH_ERROR
@@ -584,7 +693,7 @@ def test_mixed_import(tmp_path):
     from rdflib import BNode, Literal
     from rdflib.compare import isomorphic
     from rdflib.namespace import RDF, SH
-    generator = _module("generator_mixed", "simple-ontology-generator.py")
+    generator = _module("generator_mixed", "generator.py")
 
     def parse(path):  # the instance parser keeps the lexical forms of bare literals
         graph, prefixes, _ = server_module.parse_instance_turtle(path.read_bytes())
@@ -609,3 +718,94 @@ def test_mixed_import(tmp_path):
     assert isomorphic(without_shape_typing(separate), generator.subgraph(source, set(source) - unassigned))
     forms = {(str(o), str(o.datatype).rsplit("#", 1)[-1]) for o in combined.objects() if isinstance(o, Literal)}
     assert {("007", "integer"), ("1", "boolean"), ("20.00", "decimal")} <= forms, forms
+
+
+@pytest.mark.skipif(bool(_SKIP), reason=_SKIP)
+def test_command_panel(tmp_path):
+    """Issue #29: the frosted command panel over the canvas reviews one command's proposal."""
+    assert not _LAUNCH_ERROR, _LAUNCH_ERROR
+    server_module = _module("gui_server_command_panel", "gui-server.py")
+    server = server_module.create_server(0, {})
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        env = {**os.environ, "BASE_URL": f"http://127.0.0.1:{server.server_port}/", "OUT_DIR": str(tmp_path / "command-panel")}
+        run = subprocess.run([NODE, "command-panel.test.js"], cwd=E2E, env=env, capture_output=True, text=True, timeout=240)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+@pytest.mark.skipif(bool(_SKIP), reason=_SKIP)
+def test_model_chat(tmp_path, monkeypatch):
+    """Issue #30: Semantic Loom's own panel talks to a configured model (a fake endpoint, both protocols)."""
+    assert not _LAUNCH_ERROR, _LAUNCH_ERROR
+    monkeypatch.setenv("LOOM_CONFIG_DIR", str(tmp_path / "config"))
+    server_module = _module("gui_server_model_chat", "gui-server.py")
+    server = server_module.create_server(0, {})
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        env = {**os.environ, "BASE_URL": f"http://127.0.0.1:{server.server_port}/", "OUT_DIR": str(tmp_path / "model-chat")}
+        run = subprocess.run([NODE, "model-chat.test.js"], cwd=E2E, env=env, capture_output=True, text=True, timeout=240)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+@pytest.mark.skipif(bool(_SKIP), reason=_SKIP)
+def test_graph_tools(tmp_path):
+    """The model's graph tools: search filters (type, has, lacks) and neighbors, over MCP."""
+    assert not _LAUNCH_ERROR, _LAUNCH_ERROR
+    server_module = _module("gui_server_graph_tools", "gui-server.py")
+    server = server_module.create_server(0, {})
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        env = {**os.environ, "BASE_URL": f"http://127.0.0.1:{server.server_port}/", "OUT_DIR": str(tmp_path / "graph-tools")}
+        run = subprocess.run([NODE, "graph-tools.test.js"], cwd=E2E, env=env, capture_output=True, text=True, timeout=240)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+@pytest.mark.skipif(bool(_SKIP), reason=_SKIP)
+def test_nested_shapes_tools(tmp_path):
+    """The model's tools on nested SHACL shapes: `_:` rows by id, create with the parent's or, delete cascade."""
+    assert not _LAUNCH_ERROR, _LAUNCH_ERROR
+    server_module = _module("gui_server_nested_shapes_tools", "gui-server.py")
+    server = server_module.create_server(0, {})
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        env = {**os.environ, "BASE_URL": f"http://127.0.0.1:{server.server_port}/"}
+        run = subprocess.run([NODE, "nested-shapes-tools.test.js"], cwd=E2E, env=env, capture_output=True, text=True, timeout=240)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+@pytest.mark.skipif(bool(_SKIP), reason=_SKIP)
+def test_cross_tab(tmp_path):
+    """Issue #28: one proposal across tabs, checked together, applied as one batch, recovered and rebuilt."""
+    assert not _LAUNCH_ERROR, _LAUNCH_ERROR
+    server_module = _module("gui_server_cross_tab", "gui-server.py")
+    server = server_module.create_server(0, {})
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        env = {**os.environ, "BASE_URL": f"http://127.0.0.1:{server.server_port}/", "OUT_DIR": str(tmp_path / "cross-tab")}
+        run = subprocess.run([NODE, "cross-tab.test.js"], cwd=E2E, env=env, capture_output=True, text=True, timeout=240)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+    assert run.returncode == 0, run.stdout + run.stderr

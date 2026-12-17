@@ -3,9 +3,9 @@ name: simple-ontology-generator
 description: Generate and validate an OWL ontology (TBox) and its SHACL shapes from a JSON project or a filled Excel workbook (classes, object/data/annotation properties, restrictions, annotations, node shapes and property shapes), convert a workbook to a JSON project, or import an existing ontology or SHACL shapes file (TTL, OWL/RDF, N-Triples, JSON-LD) into a JSON project. Use when a user supplies an ontology project or spreadsheet and wants Turtle/RDF output, wants SHACL shapes written from a table, wants to start a new ontology from a template, or wants an ontology turned into an editable project.
 ---
 
-# Simple ontology generator
+# Semantic Loom generator
 
-`scripts/generate.py` is the simple-ontology-generator repository's generator
+`scripts/generate.py` is the Semantic Loom repository's generator
 with an inline dependency header, so no project checkout is needed. It and the
 files under `assets/` and `references/` are copied from the repository by its
 `scripts/build-skill.py`.

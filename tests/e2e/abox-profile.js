@@ -121,7 +121,7 @@ async function run(browser, file, rooms) {
 
   // Leave nothing behind for the next run.
   page.on("dialog", (d) => d.accept());
-  await page.evaluate(() => { while (window.__ontologyCanvas.docs().length > 1) window.__ontologyCanvas.close(0); window.__ontologyCanvas.close(0); });
+  await page.evaluate(() => { while (window.__semanticLoom.docs().length > 1) window.__semanticLoom.close(0); window.__semanticLoom.close(0); });
   await page.waitForTimeout(500);
   await page.close();
   return out;

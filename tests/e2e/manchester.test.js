@@ -22,8 +22,8 @@ const path = require("node:path");
     });
     const parent = page.locator('[data-node="ex:Parent"]');
     const definition = page.getByLabel("Equivalent class definition");
-    const lint = () => page.evaluate(() => window.__ontologyCanvas.lint().filter((m) => m.sev === "error"));
-    const project = () => page.evaluate(() => window.__ontologyCanvas.project);
+    const lint = () => page.evaluate(() => window.__semanticLoom.lint().filter((m) => m.sev === "error"));
+    const project = () => page.evaluate(() => window.__semanticLoom.project);
 
     await parent.click();
     await definition.fill("ex:Person and (ex:hasChild only ex:Person or ex:hasChild exactly 2 ex:Person)");

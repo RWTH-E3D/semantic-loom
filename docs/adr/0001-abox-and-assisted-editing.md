@@ -1,6 +1,6 @@
 # Deliver standalone ABox editing before MCP-assisted editing
 
-Accepted · 2026-12-06
+Accepted · 2026-12-06 · Delivered · 2026-12-09 (see the [specification's status](../specs/abox-and-assisted-editing.md#status))
 
 SOG will support instance RDF as an independently loadable, editable and exportable dataset. Deliver the manual ABox workflow before MCP so model-driven changes can reuse the same editing, validation and history behavior as the canvas. A modeler can begin with a Turtle dataset alone and attach an ontology and rules later.
 

@@ -1,5 +1,26 @@
 # ABox editing and MCP-assisted ontology editing
 
+## Status
+
+Delivered on 2026-12-09 (epic #19, issues #20–#30, #36, #42). It differs
+from the stories and decisions below in these ways:
+
+- **Providers (story 10).**
+  - A configured model API with a key is supported (#30).
+  - Codex CLI and Claude Code connect from the user's own terminal over MCP
+    with a stable token (#43, #47).
+  - Codex plan access in the page (#31) and the embedded Claude Code terminal
+    (#32) were dropped by decision. Using a ChatGPT plan from a third-party
+    app needs registration with OpenAI first, and the user's own clients
+    already cover the need.
+- **Follow-ups.** These are left as separate issues:
+  - statement-level provenance (#33);
+  - large-graph performance (#40, #41);
+  - the external-client panel behaviour (#48);
+  - SHACL that the Shapes view cannot hold. Import keeps it in a bound rule
+    file (#50); editing and export are tracked in epic #49 (#51–#55, #34).
+
+
 ## Problem Statement
 
 A modeler with only a building instance dataset cannot open it as an editable graph in SOG. The project importer expects a named ontology, and the Shapes view accepts instance data for validation. A modeler working across several open projects also needs a way to ask for changes to the current drafts, inspect their effects and undo individual edits.

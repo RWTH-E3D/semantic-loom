@@ -14,8 +14,8 @@ const assert = require("node:assert/strict");
       classes: [{ id: "ex:A" }, { id: "ex:B" }],
       data_properties: [{ id: "ex:name", domain: ["ex:A"], range_datatype: "xsd:string", definition_en: "Original definition", characteristics: ["owl:FunctionalProperty"] }],
     };
-    const load = () => page.evaluate(p => window.__ontologyCanvas.load(p), fixture);
-    const project = () => page.evaluate(() => window.__ontologyCanvas.project);
+    const load = () => page.evaluate(p => window.__semanticLoom.load(p), fixture);
+    const project = () => page.evaluate(() => window.__semanticLoom.project);
     const open = async () => {
       await page.click('[data-node="ex:B"] .node-add');
       await page.getByRole("dialog", { name: "Add data property" }).waitFor({ timeout: 3000 });
@@ -84,7 +84,7 @@ const assert = require("node:assert/strict");
     assert.equal((await project()).data_properties[0].domain_mode, 'intersection');
     const multi = await project();
     multi.classes.push({ id: 'ex:C' });
-    await page.evaluate(p => window.__ontologyCanvas.load(p), multi);
+    await page.evaluate(p => window.__semanticLoom.load(p), multi);
     await page.click('[data-node="ex:C"] .node-add');
     await page.getByLabel('Property ID', { exact: true }).fill('ex:name');
     assert.equal(await page.getByLabel('Domain combination', { exact: true }).inputValue(), 'intersection');
@@ -100,7 +100,7 @@ const assert = require("node:assert/strict");
     assert.deepEqual((await project()).data_properties[0], shared);
 
     // A class defined elsewhere (here only a range) gets data and object properties from its node and inspector.
-    await page.evaluate(p => window.__ontologyCanvas.load(p), {
+    await page.evaluate(p => window.__semanticLoom.load(p), {
       ...fixture, object_properties: [{ id: "ex:uses", domain: ["ex:A"], range: ["ext:Tool"] }],
       metadata: { ...fixture.metadata, prefixes: [...fixture.metadata.prefixes, "ext=https://other.org/"] },
     });
@@ -115,7 +115,7 @@ const assert = require("node:assert/strict");
     assert.deepEqual(ext.object_properties[ext.object_properties.length - 1].domain, ['ext:Tool']);
     // Another spelling of the same IRI still lists the property on the node.
     ext.data_properties.find(p => p.id === 'ex:weight').domain = ['<https://other.org/Tool>'];
-    await page.evaluate(p => window.__ontologyCanvas.load(p), ext);
+    await page.evaluate(p => window.__semanticLoom.load(p), ext);
     assert.equal(await page.locator('[data-node="ext:Tool"] .node-row').count(), 1);
     assert.equal(await page.locator('[data-node="<https://other.org/Tool>"]').count(), 0, "one node per external IRI");
     assert.deepEqual(errors, []);

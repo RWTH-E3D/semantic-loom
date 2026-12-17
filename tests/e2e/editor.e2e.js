@@ -23,8 +23,8 @@ const BASE_URL = process.env.BASE_URL || "http://127.0.0.1:8765/";
 const TBOX_JSON = process.env.TBOX_JSON;
 const TBOX_TTL = process.env.TBOX_TTL || path.join(ROOT, "tests", "fixtures", "tbox.ttl");
 const TBOX_TRIPLES = +(process.env.TBOX_TRIPLES || 141);
-const OUT = process.env.OUT_DIR || fs.mkdtempSync(path.join(os.tmpdir(), "ontology-canvas-e2e-"));
-const API = { "X-Ontology-Canvas": "1" };
+const OUT = process.env.OUT_DIR || fs.mkdtempSync(path.join(os.tmpdir(), "semantic-loom-e2e-"));
+const API = { "X-Semantic-Loom": "1" };
 if (!TBOX_JSON) { console.error("TBOX_JSON is required"); process.exit(2); }
 fs.mkdirSync(OUT, { recursive: true });
 const TBOX_CLASSES = JSON.parse(fs.readFileSync(TBOX_JSON, "utf8")).classes.length;
@@ -42,7 +42,7 @@ const check = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`);
   await page.evaluate(() => { try { localStorage.clear(); } catch { /* ignore */ } });
   await page.reload();
   await page.waitForSelector("#canvas");
-  const proj = () => page.evaluate(() => window.__ontologyCanvas.project);
+  const proj = () => page.evaluate(() => window.__semanticLoom.project);
   const idFocused = () => page.waitForFunction(() => document.activeElement && document.activeElement.dataset.f === "id");
   const validate = (project) => page.evaluate(async ([pr, hdr]) =>
     (await fetch("api/validate", { method: "POST", headers: hdr, body: JSON.stringify(pr) })).json(), [project, API]);
@@ -50,11 +50,11 @@ const check = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`);
 
   // ---- 1-2. Open a converted workbook; the server rebuilds the same graph.
   await page.setInputFiles("#file-input", TBOX_JSON);
-  await page.waitForFunction(() => window.__ontologyCanvas.project.classes.length > 10);
+  await page.waitForFunction(() => window.__semanticLoom.project.classes.length > 10);
   const p1 = await proj();
   check(p1.classes.length === TBOX_CLASSES, `opened tbox.json: ${p1.classes.length} classes`);
   check(Object.keys(p1.layout.nodes).length >= TBOX_CLASSES, `auto layout placed ${Object.keys(p1.layout.nodes).length} nodes`);
-  const lint1 = await page.evaluate(() => window.__ontologyCanvas.lint());
+  const lint1 = await page.evaluate(() => window.__semanticLoom.lint());
   check(lint1.filter((x) => x.sev === "error").length === 0, `tbox lint errors: ${JSON.stringify(lint1.filter((x) => x.sev === "error").slice(0, 3))}`);
   const v = await validate(p1);
   check(v.triples === TBOX_TRIPLES, `server validate of GUI project: ${JSON.stringify(v)} (expected ${TBOX_TRIPLES})`);
@@ -62,16 +62,16 @@ const check = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`);
 
   // The empty template opens as an empty project, without placeholder terms;
   // the only problem is the ontology IRI it asks for.
-  await page.evaluate((raw) => window.__ontologyCanvas.load(raw),
+  await page.evaluate((raw) => window.__semanticLoom.load(raw),
     JSON.parse(fs.readFileSync(path.join(ROOT, "data", "template.json"), "utf8")));
   const empty = await proj();
-  const emptyLint = await page.evaluate(() => window.__ontologyCanvas.lint());
+  const emptyLint = await page.evaluate(() => window.__semanticLoom.lint());
   check(empty.classes.length === 0 && empty.object_properties.length === 0 && empty.data_properties.length === 0 &&
     emptyLint.length === 1 && /Ontology IRI/.test(emptyLint[0].msg),
     `empty template opens without terms: ${JSON.stringify(emptyLint)}`);
 
   // Ontology identity, term namespace, and imports can use different IRIs.
-  await page.evaluate(() => window.__ontologyCanvas.load({
+  await page.evaluate(() => window.__semanticLoom.load({
     metadata: { ontoIRI: "urn:demo:ontology/project", defaultPrefix: "demo",
       prefixes: ["demo=urn:demo:term/"], importsOnto: ["urn:demo:ontology/person"] },
     classes: [{ id: "demo:ProjectStatus" }],
@@ -81,7 +81,7 @@ const check = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`);
     moduleProject.metadata.prefixes[0] === "demo=urn:demo:term/" &&
     moduleProject.metadata.importsOnto[0] === "urn:demo:ontology/person" &&
     !("prefix" in moduleProject.metadata), "GUI keeps ontology IRI separate from term prefixes");
-  const moduleLint = await page.evaluate(() => window.__ontologyCanvas.lint());
+  const moduleLint = await page.evaluate(() => window.__semanticLoom.lint());
   check(!moduleLint.some((problem) => problem.sev === "error"), `module prefix lint: ${JSON.stringify(moduleLint)}`);
   const moduleValidation = await validate(moduleProject);
   check(moduleValidation.ok && moduleValidation.triples > 0,
@@ -98,18 +98,18 @@ const check = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`);
     `serialize adds the standard built-in prefixes: ${JSON.stringify(exportedModule.metadata.prefixes)}`);
 
   // Default term prefix derives its namespace when no explicit binding exists.
-  await page.evaluate(() => window.__ontologyCanvas.load({
+  await page.evaluate(() => window.__semanticLoom.load({
     metadata: { ontoIRI: "https://e.org/onto", defaultPrefix: "demo", prefixes: [] },
     classes: [{ id: "demo:Method" }],
   }));
   check(!(await proj()).metadata.prefixes.some((entry) => entry.startsWith("demo=")), "default prefix needs no duplicate Prefixes entry");
-  check(!(await page.evaluate(() => window.__ontologyCanvas.lint())).some((problem) => problem.sev === "error"), "implicit default prefix passes Canvas lint");
+  check(!(await page.evaluate(() => window.__semanticLoom.lint())).some((problem) => problem.sev === "error"), "implicit default prefix passes Canvas lint");
   check((await validate(await proj())).ok, "server generates terms with the implicit default prefix");
   await page.click("#tool-add");
   check((await proj()).classes.some((row) => row.id.startsWith("demo:NewClass")), "new classes use the implicit default prefix");
 
   // Imported datatype declarations remain editable and survive GUI serialization.
-  await page.evaluate(() => window.__ontologyCanvas.load({
+  await page.evaluate(() => window.__semanticLoom.load({
     metadata: { prefix: "ex", ontoIRI: "https://example.org/onto", externalPrefixes: ["geo=http://www.opengis.net/ont/geosparql#"] },
     datatypes: [
       { id: "geo:wktLiteral", editorialNote_en: ["Stub: referenced by the axioms of reused terms; not directly used by SPO."],
@@ -126,19 +126,19 @@ const check = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`);
   check(datatypeProject.datatypes.length === 2 && datatypeProject.datatypes[0].label_en === "WKT literal" &&
     datatypeProject.datatypes[0].editorialNote_en.length === 1 &&
     datatypeProject.datatypes[0].annotations[0].startsWith("rdfs:isDefinedBy="), "GUI retains datatype declarations and annotations");
-  const datatypeLint = await page.evaluate(() => window.__ontologyCanvas.lint());
+  const datatypeLint = await page.evaluate(() => window.__semanticLoom.lint());
   check(!datatypeLint.some((problem) => problem.sev === "error"), `datatype project lint: ${JSON.stringify(datatypeLint)}`);
   const datatypeValidation = await validate(datatypeProject);
   check(datatypeValidation.triples === 8, `server builds datatype declarations: ${JSON.stringify(datatypeValidation)}`);
 
   // Domain/range on external properties is one info entry, not a warning per property.
-  await page.evaluate(() => window.__ontologyCanvas.load({
+  await page.evaluate(() => window.__semanticLoom.load({
     metadata: { prefix: "ex", ontoIRI: "https://example.org/onto", externalPrefixes: ["schema=https://schema.org/"] },
     classes: [{ id: "ex:Person" }],
     object_properties: [{ id: "schema:knows", domain: ["ex:Person"], range: ["ex:Person"] }],
     data_properties: [{ id: "schema:name", domain: ["ex:Person"] }],
   }));
-  const scopeLint = await page.evaluate(() => window.__ontologyCanvas.lint());
+  const scopeLint = await page.evaluate(() => window.__semanticLoom.lint());
   const scopeInfo = scopeLint.filter((x) => /global axioms/.test(x.msg));
   check(scopeInfo.length === 1 && scopeInfo[0].sev === "info" && /^2 properties .*schema:knows, schema:name$/.test(scopeInfo[0].msg),
     `external domain/range summarized as one info: ${JSON.stringify(scopeLint)}`);
@@ -148,7 +148,7 @@ const check = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`);
   acceptDialog();
   await page.click("#tab-add");
   await page.getByRole("button", { name: "New ontology" }).click();
-  await page.waitForFunction(() => window.__ontologyCanvas.project.classes.length === 0);
+  await page.waitForFunction(() => window.__semanticLoom.project.classes.length === 0);
   const box = await page.locator("#canvas").boundingBox();
   await page.mouse.dblclick(box.x + 250, box.y + 200);
   await idFocused();
@@ -210,7 +210,7 @@ const check = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`);
   p = await proj();
   check(JSON.stringify(p.restrictions[0]) === JSON.stringify({ class_id: "ex:Room", property: "ex:contains", constraint: "owl:maxCardinality", value: "1", onClass: "ex:Space", onDataRange: "" }), `qualified restriction: ${JSON.stringify(p.restrictions[0])}`);
   check(await page.locator(".edge-label.rs").innerText() === "≤1 contains", "qualified cardinality drawn as edge '≤1 contains'");
-  const lint2 = await page.evaluate(() => window.__ontologyCanvas.lint());
+  const lint2 = await page.evaluate(() => window.__semanticLoom.lint());
   check(lint2.some((x) => x.sev === "warning" && /transitive/.test(x.msg)), "warns: cardinality on transitive property");
 
   // ---- 7. Data property from the node.
@@ -280,7 +280,7 @@ const check = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`);
   check(p.classes.length === 1 && p.classes[0].parent.length === 0 && p.object_properties[0].domain.length === 0 && p.restrictions.length === 0, "delete class drops references and restrictions");
 
   // ---- 15. Legacy columns, property hubs, union, DL lint, usage.
-  await page.evaluate(() => window.__ontologyCanvas.load({
+  await page.evaluate(() => window.__semanticLoom.load({
     metadata: { prefix: "ex", ontoIRI: "https://example.org/o/" },
     classes: [
       { id: "ex:A", OWL_restriction_Property: "ex:p", OWL_restriction_constraint: "owl:someValuesFrom", OWL_restriction_Class: "ex:C" },
@@ -294,7 +294,7 @@ const check = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`);
   check(p.restrictions.length === 2 && p.restrictions[0].property === "ex:p" && !("OWL_restriction_Property" in p.classes[0]), "legacy columns migrated into restrictions (legacy first)");
   check(await page.locator('[data-node="prop:ex:p"]').count() === 1, "multi-domain property drawn as a hub node");
   check(await page.locator(".edge.op-in").count() === 2 && await page.locator(".edge.op").count() === 1, "hub: 2 domain lines in, 1 range line out (no cartesian product)");
-  const lint3 = await page.evaluate(() => window.__ontologyCanvas.lint());
+  const lint3 = await page.evaluate(() => window.__semanticLoom.lint());
   check(lint3.some((x) => x.sev === "error" && /needs a datatype/.test(x.msg)), "DL error: data property restriction with a class value");
   await page.click('[data-node="prop:ex:p"]');
   await page.click('.mode button:has-text("Any of")');
@@ -307,13 +307,13 @@ const check = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`);
   await page.locator(".node-row.rs").first().click();
   await page.fill('[data-f="rs-v-1"]', "xsd:decimal");
   await page.press('[data-f="rs-v-1"]', "Tab");
-  const lint4 = await page.evaluate(() => window.__ontologyCanvas.lint());
+  const lint4 = await page.evaluate(() => window.__semanticLoom.lint());
   check(!lint4.some((x) => x.sev === "error"), `no lint errors after fix ${JSON.stringify(lint4)}`);
   const [dl2] = await Promise.all([page.waitForEvent("download"), page.click("#export-menu-btn").then(() => page.click("#ttl-btn"))]);
   check(/owl:unionOf/.test(fs.readFileSync(await dl2.path(), "utf8")), "exported TTL contains owl:unionOf");
 
   // ---- 16. Equivalence, legend filters, collapse, focus.
-  await page.evaluate(() => window.__ontologyCanvas.load({
+  await page.evaluate(() => window.__semanticLoom.load({
     metadata: { prefix: "ex", ontoIRI: "https://example.org/o/", externalPrefixes: "ext=https://other.org/" },
     classes: [
       { id: "ex:A" }, { id: "ex:B", parent: "ex:A", equivalentTo: "ext:X" }, { id: "ex:C", parent: "ex:A" },
@@ -322,7 +322,7 @@ const check = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`);
   }));
   await page.waitForTimeout(100);
   check(await page.locator(".edge.eq").count() === 1 && await page.locator('[data-node="ext:X"]').count() === 1, "equivalentTo drawn as ≡ line to external class");
-  const lint5 = await page.evaluate(() => window.__ontologyCanvas.lint());
+  const lint5 = await page.evaluate(() => window.__semanticLoom.lint());
   check(lint5.some((x) => x.sev === "error" && /equivalent to itself/.test(x.msg)), "lint: self-equivalence is an error");
   await page.click('[data-node="ex:Self"]');
   await page.keyboard.press("Delete");
@@ -357,7 +357,7 @@ const check = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`);
   check(await page.locator("#viewbar").isHidden(), "exit focus hides the bar");
 
   // ---- 18. Annotations, property axioms, annotation properties, hierarchy trees.
-  await page.evaluate(() => window.__ontologyCanvas.load({
+  await page.evaluate(() => window.__semanticLoom.load({
     metadata: { prefix: "ex", ontoIRI: "https://example.org/o/" },
     classes: [
       { id: "ex:A", label_fr: "A-fr", comment_en: "a comment", altLabel_en: "alpha; first", seeAlso: "https://example.org/doc",
@@ -386,7 +386,7 @@ const check = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`);
   const frRow = await page.$$eval(".ann-value", (els) => els.find((e) => e.value === "Un commentaire").dataset.f.replace("ann-v-", ""));
   await page.fill(`[data-f="ann-l-${frRow}"]`, "f r");
   await page.press(`[data-f="ann-l-${frRow}"]`, "Tab");
-  let lint7 = await page.evaluate(() => window.__ontologyCanvas.lint());
+  let lint7 = await page.evaluate(() => window.__semanticLoom.lint());
   check(lint7.some((x) => x.sev === "error" && /not a language tag/.test(x.msg)), "lint: invalid language tag");
   await page.keyboard.press("Control+z");
 
@@ -400,8 +400,8 @@ const check = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`);
   p = await proj();
   check(JSON.stringify(p.object_properties[0].equivalentTo) === '["ex:q"]' && JSON.stringify(p.object_properties[0].chains) === '["ex:q o ex:p"]', `equivalentTo + chain saved: ${JSON.stringify([p.object_properties[0].equivalentTo, p.object_properties[0].chains])}`);
   check((await page.locator(".chain-help").innerText()).includes("q ∘ p ⊑ p"), "chain preview q ∘ p ⊑ p");
-  await page.evaluate(() => { const pr = window.__ontologyCanvas.project; pr.restrictions = [{ class_id: "ex:A", property: "ex:p", constraint: "owl:maxCardinality", value: "1" }]; pr.data_properties[0].equivalentTo = ["ex:p"]; window.__ontologyCanvas.load(pr); });
-  lint7 = await page.evaluate(() => window.__ontologyCanvas.lint());
+  await page.evaluate(() => { const pr = window.__semanticLoom.project; pr.restrictions = [{ class_id: "ex:A", property: "ex:p", constraint: "owl:maxCardinality", value: "1" }]; pr.data_properties[0].equivalentTo = ["ex:p"]; window.__semanticLoom.load(pr); });
+  lint7 = await page.evaluate(() => window.__semanticLoom.lint());
   check(lint7.some((x) => x.sev === "warning" && /non-simple/.test(x.msg)), "lint: chain makes the property non-simple (cardinality warning)");
   check(lint7.some((x) => x.sev === "error" && /ex:d: equivalentTo ex:p is a object property/.test(x.msg)), "lint: data property equivalent to an object property");
   await page.locator('.term:has-text("ex:source")').first().click();
@@ -420,7 +420,7 @@ const check = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`);
   check((await proj()).object_properties[1].parent.length === 0, "dropping on the section header makes it top-level");
 
   // ---- 19. Ontology metrics card.
-  const mt = await page.evaluate(() => window.__ontologyCanvas.metrics());
+  const mt = await page.evaluate(() => window.__semanticLoom.metrics());
   check(mt.counts.Classes === 3 && mt.counts["Annotation properties"] === 1 && mt.classAxioms["SubClassOf (named)"] === 2
     && mt.propertyAxioms["Property chains"] === 1 && mt.hierarchy["Max depth"] === 2, `metrics: ${JSON.stringify([mt.counts, mt.classAxioms, mt.hierarchy])}`);
   check((await page.locator(".metrics-sum").innerText()).startsWith("3 classes"), "collapsed metrics shows a summary");
@@ -429,7 +429,7 @@ const check = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`);
   await page.click(".metrics-head");
 
   // ---- 20. Review fixes: list values, escaped quotes, IRI spellings, lint parity.
-  await page.evaluate(() => window.__ontologyCanvas.load({
+  await page.evaluate(() => window.__semanticLoom.load({
     metadata: { prefix: "ex", ontoIRI: "https://e.org/o/" },
     classes: [
       { id: "ex:A", altLabel_en: ["North; South"], annotations: 'ex:note="a\\";b"; ex:note="c"' },
@@ -446,11 +446,11 @@ const check = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`);
   await page.press('[data-f="id"]', "Enter");
   p = await proj();
   check(p.classes[1].parent[0] === "ex:Z" && p.classes[2].parent[0] === "ex:Z", "rename updates references in every spelling");
-  await page.evaluate(() => { const pr = window.__ontologyCanvas.project; pr.classes[1].parent = ["https://e.org/o/Z"]; window.__ontologyCanvas.load(pr); });
+  await page.evaluate(() => { const pr = window.__semanticLoom.project; pr.classes[1].parent = ["https://e.org/o/Z"]; window.__semanticLoom.load(pr); });
   await page.click('[data-node="ex:Z"]');
   await page.keyboard.press("Delete");
   check((await proj()).classes.every((c) => c.parent.length === 0), "delete removes references in every spelling");
-  const lintOf = (pr) => page.evaluate((x) => { window.__ontologyCanvas.load(x); return window.__ontologyCanvas.lint(); }, pr);
+  const lintOf = (pr) => page.evaluate((x) => { window.__semanticLoom.load(x); return window.__semanticLoom.lint(); }, pr);
   const meta = { prefix: "ex", ontoIRI: "https://e.org/o/" };
   const errs = (l) => l.filter((x) => x.sev === "error").map((x) => x.msg);
   let l = await lintOf({ metadata: meta, classes: [{ id: "ex:C", parent: ["ex:a"] }], annotation_properties: [{ id: "ex:a" }] });
@@ -473,7 +473,7 @@ const check = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`);
   check(errs(l).some((m) => /Version IRI must be an absolute IRI/.test(m)), "lint: version IRI with a space is rejected like the generator does");
 
   // ---- 16b. Ontology annotations in the Ontology panel.
-  await page.evaluate((m) => window.__ontologyCanvas.load({ metadata: { ...m, versionInfo: "1.0", versionIRI: "https://e.org/o-1.0",
+  await page.evaluate((m) => window.__semanticLoom.load({ metadata: { ...m, versionInfo: "1.0", versionIRI: "https://e.org/o-1.0",
     seeAlso: ["ex:A"], annotations: ['dcterms:title="Titel"@de', "dcterms:source=ex:A"] }, classes: [{ id: "ex:A" }] }), meta);
   await page.click("#ontology-btn");
   check(await page.inputValue('[data-f="m-version-iri"]') === "https://e.org/o-1.0", "Ontology panel shows the version IRI");
@@ -499,7 +499,7 @@ const check = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`);
     `delete removes ontology references: ${JSON.stringify([p.metadata.seeAlso, p.metadata.annotations])}`);
 
   // ---- 16c. Version IRI displays the derived value until the user overrides it.
-  await page.evaluate(() => window.__ontologyCanvas.load({
+  await page.evaluate(() => window.__semanticLoom.load({
     metadata: { ontoIRI: "https://e.org/onto#", versionInfo: "0.2", versionIRI: "" },
   }));
   await page.click("#ontology-btn");
@@ -525,13 +525,13 @@ const check = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`);
   // ---- 17. Import TTL through the server.
   acceptDialog();
   await page.setInputFiles("#file-input", TBOX_TTL);
-  await page.waitForFunction(() => window.__ontologyCanvas.project.classes.length > 10, null, { timeout: 15000 });
+  await page.waitForFunction(() => window.__semanticLoom.project.classes.length > 10, null, { timeout: 15000 });
   p = await proj();
   check(p.classes.length === TBOX_CLASSES, `imported ${path.basename(TBOX_TTL)}: ${p.classes.length} classes`);
   check((await page.locator("#save-status").innerText()).includes("tbox.json"), "imported file becomes a new .json (source TTL not overwritten)");
   const v2 = await validate(p);
   check(v2.triples === TBOX_TRIPLES, `re-built graph from imported project: ${v2.triples} triples (source: ${TBOX_TRIPLES})`);
-  const lint6 = await page.evaluate(() => window.__ontologyCanvas.lint());
+  const lint6 = await page.evaluate(() => window.__semanticLoom.lint());
   check(!lint6.some((x) => x.sev === "error"), "imported project has no lint errors");
 
   // ---- 17b. Import keeps an own version IRI, IRI creators and padded literals exactly.
@@ -547,13 +547,13 @@ fi:A a owl:Class ; rdfs:label "A"@en , "Rozhranie\\n"@sk ; rdfs:comment " padded
 `);
   acceptDialog();
   await page.setInputFiles("#file-input", fidelityTtl);
-  await page.waitForFunction(() => window.__ontologyCanvas.project.metadata.ontoIRI === "https://e.org/fi#", null, { timeout: 15000 });
+  await page.waitForFunction(() => window.__semanticLoom.project.metadata.ontoIRI === "https://e.org/fi#", null, { timeout: 15000 });
   p = await proj();
   check(p.metadata.versionIRI === "https://e.org/fi-0.3", `import keeps the version IRI: ${p.metadata.versionIRI}`);
   check(p.metadata.title === "Fidelity" && p.metadata.titleLang === "en", "imported language-tagged title appears in main metadata fields");
   check(p.metadata.createdBy[0] === "https://orcid.org/0000-0000-0000-0001", `import keeps an IRI creator: ${p.metadata.createdBy}`);
   check(p.metadata.seeAlso.includes("https://e.org/paper"), `import keeps ontology seeAlso: ${p.metadata.seeAlso}`);
-  check(!(await page.evaluate(() => window.__ontologyCanvas.lint())).some((x) => x.sev === "error"), "imported fidelity project has no lint errors");
+  check(!(await page.evaluate(() => window.__semanticLoom.lint())).some((x) => x.sev === "error"), "imported fidelity project has no lint errors");
   const fidelityTriples = (await (await fetch(`${BASE_URL}api/import?format=ttl`, { method: "POST", headers: API, body: fs.readFileSync(fidelityTtl, "utf8") })).json()).warnings;
   check(fidelityTriples.length === 0, `fidelity TTL imports without notes: ${JSON.stringify(fidelityTriples)}`);
   check((await validate(p)).triples === 11, "re-built fidelity graph has all 11 source triples");
@@ -570,7 +570,7 @@ demo:Method a owl:Class .
 `);
   acceptDialog();
   await page.setInputFiles("#file-input", hashTtl);
-  await page.waitForFunction(() => window.__ontologyCanvas.project.metadata.ontoIRI === "https://e.org/demo", null, { timeout: 15000 });
+  await page.waitForFunction(() => window.__semanticLoom.project.metadata.ontoIRI === "https://e.org/demo", null, { timeout: 15000 });
   p = await proj();
   check(p.metadata.defaultPrefix === "demo", "hash term namespace is selected as default prefix");
   check(p.metadata.title === "Demo" && p.metadata.titleLang === "en", "hash ontology title and language imported");
@@ -586,7 +586,7 @@ demo:Method a owl:Class .
   // ---- 21. Imported ontologies (server started with --import-map core=tests/fixtures/core.ttl).
   if (process.env.IMPORTS === "1") {
     acceptDialog();
-    await page.evaluate(() => window.__ontologyCanvas.load({
+    await page.evaluate(() => window.__semanticLoom.load({
       metadata: { prefix: "ex", ontoIRI: "https://example.org/o/", importsOnto: ["core=https://example.org/onto/core/"] },
       classes: [{ id: "ex:Room", parent: ["core:TemporalReference"] }, { id: "ex:Typo", parent: ["core:Spcae"] }],
       object_properties: [{ id: "ex:p", parent: ["core:TemporalReference"] }],
@@ -596,7 +596,7 @@ demo:Method a owl:Class .
     check(await page.locator('#dl-classes option[value="core:TemporalReference"]').count() === 1, "autocomplete offers imported classes");
     check(await page.locator('#dl-ops option[value="core:hasUnit"]').count() === 1, "autocomplete offers imported object properties");
     check((await page.locator('[data-node="core:TemporalReference"] .node-id').innerText()).includes("imported from core"), "external node shows it is imported from core");
-    const lint8 = await page.evaluate(() => window.__ontologyCanvas.lint());
+    const lint8 = await page.evaluate(() => window.__semanticLoom.lint());
     check(lint8.some((x) => x.sev === "warning" && /core:Spcae is not defined in the imported ontology core/.test(x.msg)), "typo in an imported term is flagged");
     check(lint8.some((x) => x.sev === "error" && /ex:p: parent core:TemporalReference is a class/.test(x.msg)), "imported class used as a property is an error");
     await page.click('[data-node="core:TemporalReference"]');
@@ -604,13 +604,13 @@ demo:Method a owl:Class .
     // Changing the imports drops the old terms at once instead of using them until the server answers.
     acceptDialog();
     const pending = await page.evaluate(() => {
-      const c = window.__ontologyCanvas, project = c.project;
+      const c = window.__semanticLoom, project = c.project;
       project.metadata.importsOnto = ["core=https://example.org/onto/core/", "https://unmapped.example.org/"];
       c.load(project);
       return c.lint().map((x) => x.msg);
     });
     check(!pending.some((m) => /core:TemporalReference is a class/.test(m)), "imported terms are dropped while the new imports load");
-    await page.waitForFunction(() => window.__ontologyCanvas.lint().some((x) => /core:TemporalReference is a class/.test(x.msg)), null, { timeout: 15000 });
+    await page.waitForFunction(() => window.__semanticLoom.lint().some((x) => /core:TemporalReference is a class/.test(x.msg)), null, { timeout: 15000 });
     check(true, "imported terms come back once the server answers");
     // Removing every import while a request runs: its late answer must not bring the terms back.
     let inFlight;
@@ -618,7 +618,7 @@ demo:Method a owl:Class .
     await page.route("**/api/imports", async (route) => { inFlight(); await new Promise((r) => setTimeout(r, 1000)); await route.continue(); });
     acceptDialog();
     const setImports = (list) => page.evaluate((importsOnto) => {
-      const c = window.__ontologyCanvas, project = c.project;
+      const c = window.__semanticLoom, project = c.project;
       project.metadata.importsOnto = importsOnto;
       c.load(project);
     }, list);
@@ -632,9 +632,9 @@ demo:Method a owl:Class .
     // The real tbox: its references into core are checked against tests/fixtures/core.ttl.
     acceptDialog();
     await page.setInputFiles("#file-input", TBOX_JSON);
-    await page.waitForFunction(() => window.__ontologyCanvas.project.classes.length > 10);
+    await page.waitForFunction(() => window.__semanticLoom.project.classes.length > 10);
     await page.waitForSelector(".import-row.loaded", { timeout: 15000 });
-    const tboxNotes = (await page.evaluate(() => window.__ontologyCanvas.lint())).filter((x) => /imported ontology core/.test(x.msg)).map((x) => x.msg);
+    const tboxNotes = (await page.evaluate(() => window.__semanticLoom.lint())).filter((x) => /imported ontology core/.test(x.msg)).map((x) => x.msg);
     check(tboxNotes.length === 0, `tbox: every core term it uses is defined in core.ttl${tboxNotes.length ? ":\n    " + [...new Set(tboxNotes)].join("\n    ") : ""}`);
     await page.click("#problems-btn");
     await page.screenshot({ path: path.join(OUT, "imports.png") });
@@ -655,14 +655,14 @@ demo:Method a owl:Class .
     await tab.fill('[data-f="label_en"]', label);
     await tab.press('[data-f="label_en"]', "Tab");
   };
-  await first.evaluate((raw) => window.__ontologyCanvas.open(raw, "first.json"), small("one", "A"));
-  await second.evaluate((raw) => window.__ontologyCanvas.open(raw, "second.json"), small("two", "B"));
+  await first.evaluate((raw) => window.__semanticLoom.open(raw, "first.json"), small("one", "A"));
+  await second.evaluate((raw) => window.__semanticLoom.open(raw, "second.json"), small("two", "B"));
   await editLabel(first, "one:A", "First draft");
   await editLabel(second, "two:B", "Second draft");
   await first.waitForTimeout(500);
   await second.waitForTimeout(500);
-  const firstId = await first.evaluate(() => window.__ontologyCanvas.pageId);
-  const secondId = await second.evaluate(() => window.__ontologyCanvas.pageId);
+  const firstId = await first.evaluate(() => window.__semanticLoom.pageId);
+  const secondId = await second.evaluate(() => window.__semanticLoom.pageId);
   check(firstId !== secondId, "browser pages have separate draft owners");
   // Everything is kept in the browser: reloading does not ask.
   let reloadAsked = 0;
@@ -670,25 +670,25 @@ demo:Method a owl:Class .
   await first.reload();
   await second.reload();
   check(reloadAsked === 0, `reloading with unsaved changes does not ask (${reloadAsked} prompts)`);
-  const draftsIn = (tab) => tab.evaluate(() => window.__ontologyCanvas.docs().map((d) => d.fileName));
+  const draftsIn = (tab) => tab.evaluate(() => window.__semanticLoom.docs().map((d) => d.fileName));
   check(JSON.stringify(await draftsIn(first)) === '["first.json"]' && JSON.stringify(await draftsIn(second)) === '["second.json"]', "reload restores only each page's drafts");
-  check((await first.evaluate(() => window.__ontologyCanvas.project)).classes[0].label_en === "First draft" &&
-    (await second.evaluate(() => window.__ontologyCanvas.project)).classes[0].label_en === "Second draft", "separate draft contents survive reload");
+  check((await first.evaluate(() => window.__semanticLoom.project)).classes[0].label_en === "First draft" &&
+    (await second.evaluate(() => window.__semanticLoom.project)).classes[0].label_en === "Second draft", "separate draft contents survive reload");
   await second.close({ runBeforeUnload: false });
   await first.reload();
-  await first.waitForFunction(() => window.__ontologyCanvas.docs().length === 2);
+  await first.waitForFunction(() => window.__semanticLoom.docs().length === 2);
   check((await draftsIn(first)).includes("second.json"), "reloading live page claims closed page's orphan draft");
-  check(await first.evaluate(() => Array.from({ length: localStorage.length }, (_, i) => localStorage.getItem(localStorage.key(i))).some((v) => v.includes('"fileName":"second.json"') && v.includes(`"owner":"${window.__ontologyCanvas.pageId}"`))), "orphan draft ownership transfers to live page");
+  check(await first.evaluate(() => Array.from({ length: localStorage.length }, (_, i) => localStorage.getItem(localStorage.key(i))).some((v) => v.includes('"fileName":"second.json"') && v.includes(`"owner":"${window.__semanticLoom.pageId}"`))), "orphan draft ownership transfers to live page");
   await multi.close();
 
   const legacyContext = await browser.newContext();
   const legacy = await legacyContext.newPage();
   legacy.on("pageerror", (e) => errors.push(e.message));
   await legacy.goto(BASE_URL);
-  await legacy.evaluate((raw) => localStorage.setItem("ontology-canvas:draft", JSON.stringify({ savedAt: 1234, fileName: "legacy.json", project: raw })), small("old", "A"));
+  await legacy.evaluate((raw) => localStorage.setItem("semantic-loom:draft", JSON.stringify({ savedAt: 1234, fileName: "legacy.json", project: raw })), small("old", "A"));
   await legacy.reload();
-  await legacy.waitForFunction(() => window.__ontologyCanvas.docs().some((d) => d.fileName === "legacy.json"));
-  check(await legacy.evaluate(() => !localStorage.getItem("ontology-canvas:draft") && !!localStorage.getItem("ontology-canvas:draft:legacy-1234")), "legacy single draft migrates once to a per-project key");
+  await legacy.waitForFunction(() => window.__semanticLoom.docs().some((d) => d.fileName === "legacy.json"));
+  check(await legacy.evaluate(() => !localStorage.getItem("semantic-loom:draft") && !!localStorage.getItem("semantic-loom:draft:legacy-1234")), "legacy single draft migrates once to a per-project key");
   await legacyContext.close();
 
   const existingLegacyContext = await browser.newContext();
@@ -696,17 +696,17 @@ demo:Method a owl:Class .
   existingLegacy.on("pageerror", (e) => errors.push(e.message));
   await existingLegacy.goto(BASE_URL);
   await existingLegacy.evaluate(([oldProject, existingProject]) => {
-    localStorage.setItem("ontology-canvas:draft", JSON.stringify({ savedAt: 1234, fileName: "old.json", project: oldProject }));
-    localStorage.setItem("ontology-canvas:draft:legacy-1234", JSON.stringify({ docId: "legacy-1234", owner: null, savedAt: 1234, fileName: "existing.json", project: existingProject }));
+    localStorage.setItem("semantic-loom:draft", JSON.stringify({ savedAt: 1234, fileName: "old.json", project: oldProject }));
+    localStorage.setItem("semantic-loom:draft:legacy-1234", JSON.stringify({ docId: "legacy-1234", owner: null, savedAt: 1234, fileName: "existing.json", project: existingProject }));
   }, [small("old", "A"), small("existing", "B")]);
   await existingLegacy.reload();
-  await existingLegacy.waitForFunction(() => window.__ontologyCanvas.docs().some((d) => d.fileName === "existing.json"));
+  await existingLegacy.waitForFunction(() => window.__semanticLoom.docs().some((d) => d.fileName === "existing.json"));
   check(await existingLegacy.evaluate(() => {
-    const docs = window.__ontologyCanvas.docs();
-    const migrated = JSON.parse(localStorage.getItem("ontology-canvas:draft:legacy-1234"));
+    const docs = window.__semanticLoom.docs();
+    const migrated = JSON.parse(localStorage.getItem("semantic-loom:draft:legacy-1234"));
     return docs.length === 1 && docs[0].fileName === "existing.json" &&
-      window.__ontologyCanvas.project.classes[0].id === "existing:B" &&
-      migrated.fileName === "existing.json" && !localStorage.getItem("ontology-canvas:draft");
+      window.__semanticLoom.project.classes[0].id === "existing:B" &&
+      migrated.fileName === "existing.json" && !localStorage.getItem("semantic-loom:draft");
   }), "existing migrated draft is preserved and restored only once");
   await existingLegacyContext.close();
 
@@ -717,8 +717,8 @@ demo:Method a owl:Class .
   const core = JSON.parse(fs.readFileSync(path.join(ROOT, "tests/fixtures/core.json"), "utf8"));
   const tbox = JSON.parse(fs.readFileSync(path.join(ROOT, "tests/fixtures/tbox.json"), "utf8"));
   core.metadata.importsOnto = ["https://secondary.example.org/"];
-  await tabs.evaluate(([c, t]) => { window.__ontologyCanvas.open(c, "core.json"); window.__ontologyCanvas.open(t, "tbox.json"); }, [core, tbox]);
-  check((await tabs.evaluate(() => window.__ontologyCanvas.docs())).length === 2, "core and tbox open in separate tabs");
+  await tabs.evaluate(([c, t]) => { window.__semanticLoom.open(c, "core.json"); window.__semanticLoom.open(t, "tbox.json"); }, [core, tbox]);
+  check((await tabs.evaluate(() => window.__semanticLoom.docs())).length === 2, "core and tbox open in separate tabs");
   await tabs.locator("#tabs").screenshot({ path: path.join(OUT, "tabs.png") });
   await tabs.click("#ontology-btn");
   check((await tabs.locator(".import-row.open").innerText()).includes("core.json (open in editor)"), "tbox Ontology panel identifies open core project");
@@ -726,7 +726,7 @@ demo:Method a owl:Class .
   check((await tabs.locator(".import-row.unmapped").innerText()).includes("secondary.example.org"), "core's own imports still reach the server through tbox");
   check(await tabs.locator('#dl-classes option[value="core:Space"]').count() === 1, "autocomplete offers an open project's terms");
   await tabs.keyboard.press("Alt+PageUp");
-  check((await tabs.evaluate(() => window.__ontologyCanvas.docs())).findIndex((d) => d.active) === 0, "Alt+PageUp switches to core");
+  check((await tabs.evaluate(() => window.__semanticLoom.docs())).findIndex((d) => d.active) === 0, "Alt+PageUp switches to core");
   await editLabel(tabs, "core:Space", "Unsaved space");
   const [bundleDownload] = await Promise.all([tabs.waitForEvent("download"), tabs.click("#export-menu-btn").then(() => tabs.click("#bundle-btn"))]);
   check(bundleDownload.suggestedFilename() === "ontology-bundle.zip", "bundle exports as one ZIP");
@@ -743,32 +743,32 @@ demo:Method a owl:Class .
     bundleInfo.catalog.includes("core.ttl"), "bundle includes unsaved source edits and relative catalog");
   await tabs.fill('[data-f="id"]', "core:RenamedSpace");
   await tabs.press('[data-f="id"]', "Enter");
-  check((await tabs.evaluate(() => window.__ontologyCanvas.project)).classes.some((c) => c.id === "core:RenamedSpace"), "core term renamed without saving");
+  check((await tabs.evaluate(() => window.__semanticLoom.project)).classes.some((c) => c.id === "core:RenamedSpace"), "core term renamed without saving");
   await tabs.click("#zoom-in");
-  const coreViewport = (await tabs.evaluate(() => window.__ontologyCanvas.project)).layout.viewport;
+  const coreViewport = (await tabs.evaluate(() => window.__semanticLoom.project)).layout.viewport;
   await tabs.keyboard.press("Alt+PageDown");
-  check((await tabs.evaluate(() => window.__ontologyCanvas.docs())).findIndex((d) => d.active) === 1, "Alt+PageDown switches to tbox");
-  check((await tabs.evaluate(() => window.__ontologyCanvas.lint())).some((x) => /core:Space is not defined in the imported ontology/.test(x.msg)), "tbox reports reference broken by unsaved core rename");
+  check((await tabs.evaluate(() => window.__semanticLoom.docs())).findIndex((d) => d.active) === 1, "Alt+PageDown switches to tbox");
+  check((await tabs.evaluate(() => window.__semanticLoom.lint())).some((x) => /core:Space is not defined in the imported ontology/.test(x.msg)), "tbox reports reference broken by unsaved core rename");
   await tabs.locator('.term').first().click();
   const tboxSelection = await tabs.locator(".insp-kind").innerText();
   await tabs.keyboard.press("Alt+PageUp");
   check((await tabs.locator('[data-f="id"]').inputValue()) === "core:RenamedSpace", "core selection survives tab switch");
-  check(JSON.stringify((await tabs.evaluate(() => window.__ontologyCanvas.project)).layout.viewport) === JSON.stringify(coreViewport), "core viewport survives tab switch");
+  check(JSON.stringify((await tabs.evaluate(() => window.__semanticLoom.project)).layout.viewport) === JSON.stringify(coreViewport), "core viewport survives tab switch");
   await tabs.keyboard.press("Control+z");
-  check((await tabs.evaluate(() => window.__ontologyCanvas.project)).classes.some((c) => c.id === "core:Space"), "core undo history survives tab switch");
+  check((await tabs.evaluate(() => window.__semanticLoom.project)).classes.some((c) => c.id === "core:Space"), "core undo history survives tab switch");
   await tabs.keyboard.press("Alt+PageDown");
   check((await tabs.locator(".insp-kind").innerText()) === tboxSelection, "tbox selection survives tab switch");
   const alias = { metadata: { prefix: "other", ontoIRI: "https://example.org/other/", importsOnto: ["c=https://example.org/onto/core/"] }, classes: [{ id: "other:A", parent: ["c:Space"] }] };
-  await tabs.evaluate((raw) => window.__ontologyCanvas.open(raw, "alias.json"), alias);
+  await tabs.evaluate((raw) => window.__semanticLoom.open(raw, "alias.json"), alias);
   check(await tabs.locator('#dl-classes option[value="c:Space"]').count() === 1, "open core terms use importing project's c: prefix");
   await tabs.waitForSelector(".import-row.unmapped", { timeout: 15000 });
   const dialog = tabs.waitForEvent("dialog");
-  const closeDirty = tabs.evaluate(() => window.__ontologyCanvas.close(0));
+  const closeDirty = tabs.evaluate(() => window.__semanticLoom.close(0));
   const question = await dialog;
   check(/discard its changes\? They are not exported to a file/.test(question.message()), "closing a tab not exported to a file asks to discard changes");
   await question.dismiss();
   await closeDirty;
-  check((await tabs.evaluate(() => window.__ontologyCanvas.docs())).length === 3, "cancelled close keeps the changed tab");
+  check((await tabs.evaluate(() => window.__semanticLoom.docs())).length === 3, "cancelled close keeps the changed tab");
 
   // Hold a server answer while switching tabs; its terms must stay with the requester.
   let answerStarted;
@@ -777,14 +777,14 @@ demo:Method a owl:Class .
   const heldAnswer = new Promise((resolve) => { releaseAnswer = resolve; });
   await tabs.route("**/api/imports", async (route) => { answerStarted(); await heldAnswer; await route.continue(); });
   const delayed = { metadata: { prefix: "delay", ontoIRI: "https://example.org/delay/", importsOnto: ["https://delayed.example.org/"] }, classes: [] };
-  await tabs.evaluate((raw) => window.__ontologyCanvas.open(raw, "delayed.json"), delayed);
+  await tabs.evaluate((raw) => window.__semanticLoom.open(raw, "delayed.json"), delayed);
   await waitingForAnswer;
-  await tabs.evaluate(() => window.__ontologyCanvas.activate(2));
+  await tabs.evaluate(() => window.__semanticLoom.activate(2));
   releaseAnswer();
   await tabs.waitForTimeout(500);
-  check((await tabs.evaluate(() => window.__ontologyCanvas.docs())).findIndex((d) => d.active) === 2, "late imports answer leaves the active tab unchanged");
+  check((await tabs.evaluate(() => window.__semanticLoom.docs())).findIndex((d) => d.active) === 2, "late imports answer leaves the active tab unchanged");
   check(await tabs.locator('.import-row:has-text("delayed.example.org")').count() === 0, "late imports answer does not enter the other tab");
-  await tabs.evaluate(() => window.__ontologyCanvas.activate(3));
+  await tabs.evaluate(() => window.__semanticLoom.activate(3));
   await tabs.waitForSelector(".import-row.unmapped", { timeout: 15000 });
   check((await tabs.locator(".import-row.unmapped").innerText()).includes("delayed.example.org"), "late imports answer lands in its requesting tab");
   await tabs.unroute("**/api/imports");
@@ -794,20 +794,20 @@ demo:Method a owl:Class .
       isSameEntry: async (other) => other === handle };
     window.showOpenFilePicker = async () => [handle];
   }, small("picked", "A"));
-  const beforePick = (await tabs.evaluate(() => window.__ontologyCanvas.docs())).length;
+  const beforePick = (await tabs.evaluate(() => window.__semanticLoom.docs())).length;
   await tabs.click("#open-menu-btn");
   await tabs.click("#open-btn");
-  await tabs.waitForFunction((count) => window.__ontologyCanvas.docs().length === count + 1, beforePick);
-  check((await tabs.evaluate(() => window.__ontologyCanvas.docs())).length === beforePick + 1, "Open creates a tab without a discard prompt");
-  await tabs.evaluate(() => window.__ontologyCanvas.activate(0));
+  await tabs.waitForFunction((count) => window.__semanticLoom.docs().length === count + 1, beforePick);
+  check((await tabs.evaluate(() => window.__semanticLoom.docs())).length === beforePick + 1, "Open creates a tab without a discard prompt");
+  await tabs.evaluate(() => window.__semanticLoom.activate(0));
   await tabs.click("#open-menu-btn");
   await tabs.click("#open-btn");
-  await tabs.waitForFunction(() => window.__ontologyCanvas.docs().some((d) => d.fileName === "picked.json" && d.active));
-  check((await tabs.evaluate(() => window.__ontologyCanvas.docs())).length === beforePick + 1, "opening the same file handle switches to its tab");
+  await tabs.waitForFunction(() => window.__semanticLoom.docs().some((d) => d.fileName === "picked.json" && d.active));
+  check((await tabs.evaluate(() => window.__semanticLoom.docs())).length === beforePick + 1, "opening the same file handle switches to its tab");
   // The file contains the snapshot taken before write(); a later edit must keep its draft.
   await editLabel(tabs, "picked:A", "Before save");
-  const pickedId = await tabs.evaluate(() => window.__ontologyCanvas.docs().find((d) => d.active).docId);
-  await tabs.waitForFunction((id) => !!localStorage.getItem(`ontology-canvas:draft:${id}`), pickedId);
+  const pickedId = await tabs.evaluate(() => window.__semanticLoom.docs().find((d) => d.active).docId);
+  await tabs.waitForFunction((id) => !!localStorage.getItem(`semantic-loom:draft:${id}`), pickedId);
   await tabs.evaluate(() => {
     window.__saveWriteStarted = false;
     window.showSaveFilePicker = async () => ({ name: "picked-save.json", createWritable: async () => ({
@@ -822,17 +822,17 @@ demo:Method a owl:Class .
   await tabs.evaluate(() => window.__releaseSaveWrite());
   await tabs.waitForFunction(() => document.querySelector("#save-status").textContent.includes("picked-save.json"));
   await tabs.waitForFunction((id) => {
-    const draft = JSON.parse(localStorage.getItem(`ontology-canvas:draft:${id}`) || "null");
+    const draft = JSON.parse(localStorage.getItem(`semantic-loom:draft:${id}`) || "null");
     return draft && draft.project.classes[0].label_en === "After save started";
   }, pickedId);
-  check(await tabs.evaluate((id) => window.__ontologyCanvas.docs().find((d) => d.active).dirty &&
-    !!localStorage.getItem(`ontology-canvas:draft:${id}`), pickedId), "edit during pending save remains unsaved with its draft");
+  check(await tabs.evaluate((id) => window.__semanticLoom.docs().find((d) => d.active).dirty &&
+    !!localStorage.getItem(`semantic-loom:draft:${id}`), pickedId), "edit during pending save remains unsaved with its draft");
 
   // Cancelling the save picker changes nothing.
   await tabs.evaluate(() => { window.showSaveFilePicker = async () => { throw new DOMException("cancelled", "AbortError"); }; });
   await exportProjectAs();
   await tabs.waitForTimeout(200);
-  check(await tabs.evaluate(() => window.__ontologyCanvas.docs().find((d) => d.active).dirty), "a cancelled save picker leaves the project unsaved");
+  check(await tabs.evaluate(() => window.__semanticLoom.docs().find((d) => d.active).dirty), "a cancelled save picker leaves the project unsaved");
   // Save keeps the project in the browser and writes no file.
   let saveDownloads = 0;
   const countDownload = () => saveDownloads++;
@@ -841,17 +841,17 @@ demo:Method a owl:Class .
   await tabs.waitForFunction(() => document.querySelector("#save-status").textContent.startsWith("Saved in browser"));
   await tabs.waitForTimeout(300);
   tabs.off("download", countDownload);
-  const kept = await tabs.evaluate((id) => ({ doc: window.__ontologyCanvas.docs().find((d) => d.active),
-    draft: JSON.parse(localStorage.getItem(`ontology-canvas:draft:${id}`) || "null"), status: document.querySelector("#save-status").textContent }), pickedId);
+  const kept = await tabs.evaluate((id) => ({ doc: window.__semanticLoom.docs().find((d) => d.active),
+    draft: JSON.parse(localStorage.getItem(`semantic-loom:draft:${id}`) || "null"), status: document.querySelector("#save-status").textContent }), pickedId);
   check(saveDownloads === 0 && !kept.doc.unsaved && kept.doc.dirty && kept.draft && !kept.draft.unsaved &&
     kept.draft.project.classes[0].label_en === "After save started", `Save keeps the project in the browser, no file: ${kept.status}`);
   check(/changed since picked-save\.json/.test(kept.status), "the status tells saved in the browser from exported to a file");
   check(await tabs.locator(".tab.active .tab-dirty.unexported").count() === 1, "the tab shows a hollow dot: saved, not exported");
   await editLabel(tabs, "picked:A", "After Save");
-  check(await tabs.evaluate(() => window.__ontologyCanvas.docs().find((d) => d.active).unsaved) &&
+  check(await tabs.evaluate(() => window.__semanticLoom.docs().find((d) => d.active).unsaved) &&
     await tabs.locator(".tab.active .tab-dirty:not(.unexported):not(.unconfirmed)").count() === 1, "a new change is unsaved again: filled dot");
   await tabs.keyboard.press("Control+s");
-  await tabs.waitForFunction(() => !window.__ontologyCanvas.docs().find((d) => d.active).unsaved);
+  await tabs.waitForFunction(() => !window.__semanticLoom.docs().find((d) => d.active).unsaved);
   check(true, "Ctrl+S saves in the browser");
   // Without a save picker the file is a download the browser may cancel:
   // the draft stays and closing the tab still asks.
@@ -861,13 +861,13 @@ demo:Method a owl:Class .
   await tabs.click("#project-json-btn");
   await download;
   await tabs.waitForFunction(() => document.querySelector("#save-status").textContent.includes("not confirmed"));
-  check(await tabs.evaluate((id) => !!localStorage.getItem(`ontology-canvas:draft:${id}`), pickedId), "an unconfirmed download keeps the browser draft");
+  check(await tabs.evaluate((id) => !!localStorage.getItem(`semantic-loom:draft:${id}`), pickedId), "an unconfirmed download keeps the browser draft");
   check(await tabs.locator(".tab.active .tab-dirty.unconfirmed").count() === 1, "the tab shows the unconfirmed download");
   let closeAsked = "";
   tabs.once("dialog", (d) => { closeAsked = d.message(); d.dismiss(); });
   await tabs.locator(".tab.active .tab-close").click();
   await tabs.waitForTimeout(200);
-  check(/cannot confirm/.test(closeAsked) && await tabs.evaluate((id) => window.__ontologyCanvas.docs().some((d) => d.docId === id), pickedId),
+  check(/cannot confirm/.test(closeAsked) && await tabs.evaluate((id) => window.__semanticLoom.docs().some((d) => d.docId === id), pickedId),
     `closing after an unconfirmed download asks first and can be cancelled: ${closeAsked}`);
   await tabsContext.close();
 
@@ -876,12 +876,12 @@ demo:Method a owl:Class .
   const fail = await failContext.newPage();
   fail.on("pageerror", (e) => errors.push(e.message));
   await fail.goto(BASE_URL);
-  await fail.evaluate((raw) => window.__ontologyCanvas.open(raw, "fail.json"), small("fail", "A"));
+  await fail.evaluate((raw) => window.__semanticLoom.open(raw, "fail.json"), small("fail", "A"));
   await fail.evaluate(() => { Storage.prototype.setItem = () => { throw new DOMException("full", "QuotaExceededError"); }; });
   await editLabel(fail, "fail:A", "Not storable");
   await fail.click("#save-btn");
   await fail.waitForFunction(() => /^Not kept/.test(document.querySelector("#save-status").textContent));
-  check(await fail.evaluate(() => window.__ontologyCanvas.docs()[0].unsaved), "a failed Save leaves the project unsaved");
+  check(await fail.evaluate(() => window.__semanticLoom.docs()[0].unsaved), "a failed Save leaves the project unsaved");
   let leaveAsked = "";
   fail.on("dialog", (d) => { leaveAsked = d.type(); d.accept(); });
   await fail.reload();

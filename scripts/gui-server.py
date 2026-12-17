@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import re
+import sys
 import traceback
 import unicodedata
 import xml.etree.ElementTree as ET
@@ -24,6 +25,11 @@ from rdflib.plugins.parsers.notation3 import (
 )
 
 ROOT = Path(__file__).resolve().parent.parent
+try:
+    import tomllib
+    APP_VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+except (OSError, KeyError, ValueError):
+    APP_VERSION = "0"
 MAX_BODY = 10 * 1024 * 1024
 MAX_REASONING_TURTLE = 20 * 1024 * 1024
 MAX_BUNDLE_PROJECTS = 50
@@ -31,9 +37,25 @@ MAX_BUNDLE_TURTLE = 50 * 1024 * 1024
 CATALOG_NAME = "catalog-v001.xml"
 BUNDLE_NAME = "ontology-bundle.zip"
 
-_spec = importlib.util.spec_from_file_location("simple_ontology_generator", ROOT / "scripts/simple-ontology-generator.py")
+_spec = importlib.util.spec_from_file_location("generator", ROOT / "scripts/generator.py")
 generator = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(generator)
+
+
+def _load_sibling(name: str):
+    # Tests also load this server by file path, without scripts/ on sys.path.
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / f"{name}.py")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
+
+
+mcp_bridge = _load_sibling("mcp_bridge")
+model_api = _load_sibling("model_api")
+model_chat = _load_sibling("model_chat")
+_MODEL_ENDPOINTS = {"/api/models", "/api/models/test"}
 
 
 class BundleTooLarge(ValueError):
@@ -124,9 +146,21 @@ def inspect_instance_turtle(data: bytes) -> dict:
     for subject, predicate, obj in graph:
         subjects.setdefault(display(subject), []).append([str(predicate), display(obj)])
     ordered_subjects = sorted(subjects, key=lambda subject: (subject.startswith("_:"), subject))
-    return {"triples": len(graph), "subjects": [
+    result = {"triples": len(graph), "subjects": [
         {"id": subject, "statements": sorted(subjects[subject])} for subject in ordered_subjects
     ], "prefixes": prefixes, "sourceBlankIds": True}
+    parts = generator.schema_split(graph)
+    if parts is not None:  # an ontology or shapes among the instances: the editor asks what to open (#56)
+        for prefix, namespace in prefixes.items():
+            graph.bind(prefix, namespace, override=True, replace=True)
+
+        def turtle(triples) -> str:
+            return generator.serialize_turtle(generator.subgraph(graph, triples), lexical=True) if triples else ""
+        result["schema"] = {
+            "header": parts["header"],
+            "counts": {"ontology": len(parts["ontology"]), "shapes": parts["shape_count"], "instances": len(parts["instances"])},
+            "instances": turtle(parts["instances"]), "shapes": turtle(parts["shapes"])}
+    return result
 
 
 def infer_individual_assertions(ontology: Graph, data: Graph, blank_ids: dict[BNode, str]) -> dict:
@@ -170,7 +204,7 @@ MAX_LISTED = 500  # statements listed per part of an import preview; counts stay
 
 
 def import_mixed(data: bytes, fmt: str) -> dict:
-    """Split RDF into a project (ontology and shapes), instance data and unassigned statements.
+    """Split RDF into a project (ontology and shapes), instance data, a rule file and unassigned statements.
 
     Turtle is read with the instance parser, so instance literals keep their lexical forms.
     """
@@ -202,15 +236,37 @@ def import_mixed(data: bytes, fmt: str) -> dict:
     instances = parts["instances"]
     return {
         "project": parts["project"], "warnings": parts["warnings"],
-        "counts": {name: len(parts[name]) for name in ("ontology", "shapes", "instances", "unassigned", "loss")},
+        "counts": {name: len(parts[name]) for name in ("ontology", "shapes", "instances", "unassigned", "loss")}
+        | {"rules": len(parts["kept"])},
         "instances": generator.serialize_turtle(generator.subgraph(graph, instances), lexical=True) if instances else "",
+        # The SHACL the shape sheets cannot hold, as a rule file the project binds (#50).
+        "rules": generator.serialize_turtle(generator.subgraph(graph, parts["rules"]), lexical=True) if parts["rules"] else "",
         "unassigned": listed(parts["unassigned"]), "loss": listed(parts["loss"]),
     }
 
 
+def build_project(project: dict, warnings: list[str] | None = None):
+    """Build a project for export, with the SHACL its rule files keep aside (#34).
+
+    The page sends the texts of the project's own rule files, the
+    ``<name>.unsupported-shacl.ttl`` files import made, as ``kept_shacl``: a list of
+    Turtle strings. They are not part of the project JSON that is saved.
+    """
+    if not isinstance(project, dict):
+        raise ValueError("The project must be a JSON object")
+    project = dict(project)
+    kept = project.pop("kept_shacl", [])
+    if not isinstance(kept, list) or not all(isinstance(text, str) for text in kept):
+        raise ValueError("kept_shacl must be a list of Turtle texts")
+    graph = generator.build_from_rows(project, warnings)
+    for text in kept:
+        generator.merge_kept_shacl(graph, text)
+    return graph
+
+
 def combined_turtle(project, turtle: bytes) -> str:
     """The project's ontology and shapes with a dataset's statements, in one Turtle document."""
-    graph = generator.build_from_rows(project)
+    graph = build_project(project)
     data, prefixes, _ = parse_instance_turtle(turtle)
     bound = {str(namespace) for _, namespace in graph.namespaces()}
     used = {prefix for prefix, _ in graph.namespaces()}
@@ -308,7 +364,7 @@ def build_bundle(request) -> tuple[bytes, list[str]]:
             label += f" ({name})"
         warnings: list[str] = []
         try:
-            graph = generator.build_from_rows(item["project"], warnings)
+            graph = build_project(item["project"], warnings)
         except ValueError as error:
             errors.append(f"{label}: {error}")
             continue
@@ -445,13 +501,107 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         super().end_headers()
 
+    def log_request(self, code="-", size="-") -> None:
+        if getattr(self, "_model_request", False):
+            self.log_message("Model API response %s", code)
+        else:
+            super().log_request(code, size)
+
+    def do_GET(self) -> None:
+        endpoint = urlsplit(self.path).path
+        if endpoint in _MODEL_ENDPOINTS:
+            self._do_models(endpoint)
+        elif endpoint == "/mcp":
+            # Streamable HTTP without server-sent events: no GET stream.
+            self.send_response(405)
+            self.send_header("Allow", "POST")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        else:
+            super().do_GET()
+
+    def do_PUT(self) -> None:
+        endpoint = urlsplit(self.path).path
+        if endpoint in _MODEL_ENDPOINTS:
+            self._do_models(endpoint)
+        else:
+            self.send_error(501, "Unsupported method")
+
     def do_POST(self) -> None:
         """Build or validate a project sent as a JSON request body."""
+        endpoint = urlsplit(self.path).path
+        if endpoint in _MODEL_ENDPOINTS:
+            self._do_models(endpoint)
+            return
+        if endpoint == "/mcp" or endpoint.startswith(("/api/bridge/", "/api/chat/")):
+            self._model_request = True
+            try:
+                self._do_model_client(endpoint)
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # A tab can close or reload with a poll still open.
+            except Exception:
+                self._send_json(500, {"error": "The model API request failed."})
+            return
         try:
             Handler._do_post(self)
         except Exception as error:
             traceback.print_exc()
             self._send_json(500, {"error": f"internal error: {type(error).__name__}: {error}"})
+
+    def _do_models(self, endpoint: str) -> None:
+        self._model_request = True
+        port = self.server.server_port
+        hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        if port == 80:
+            hosts.update({"127.0.0.1", "localhost"})
+        host = self.headers.get("Host", "").lower()
+        origin_host = host.removesuffix(":80") if port == 80 else host
+        origins = self.headers.get_all("Origin", [])
+        if (self.command != "GET" and self.headers.get("X-Semantic-Loom") != "1"
+                or host not in hosts or len(self.headers.get_all("Host", [])) != 1
+                or origins and origins != [f"http://{origin_host}"]):
+            self._send_json(403, {"ok": False, "code": "forbidden", "error": "Model API request origin is forbidden."})
+            return
+        if (self.command, endpoint) not in {
+            ("GET", "/api/models"), ("PUT", "/api/models"), ("POST", "/api/models/test"),
+        }:
+            self._send_json(405, {"ok": False, "code": "method", "error": "Unsupported model API method."})
+            return
+        try:
+            store = model_api.ModelStore()
+            if self.command == "GET":
+                result = store.list()
+            else:
+                body = self._read_model_body()
+                if self.command == "PUT":
+                    result = store.update(body)
+                else:
+                    entry_id = body.get("id")
+                    if set(body) - {"id"} or entry_id is not None and not isinstance(entry_id, str):
+                        raise model_api.ModelError("invalid_request", "Select a valid model entry.")
+                    model_api.test_connection(store.provider(entry_id))
+                    result = {"ok": True}
+        except model_api.ModelError as error:
+            self._send_json(error.status, {"ok": False, "code": error.code, "error": str(error)})
+        except Exception:
+            # Do not log request content or exception details from the settings API.
+            self._send_json(500, {"ok": False, "code": "internal", "error": "The model API request failed."})
+        else:
+            self._send_json(200, result)
+
+    def _read_model_body(self) -> dict:
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length < 0:
+                raise ValueError
+            if length > MAX_BODY:
+                raise model_api.ModelError("request_size", "Request body exceeds 10 MB.", 413)
+            body = json.loads(self.rfile.read(length)) if length else {}
+            if isinstance(body, dict):
+                return body
+        except (ValueError, RecursionError):
+            pass
+        raise model_api.ModelError("invalid_request", "The model API requires a JSON object.")
 
     def _do_post(self) -> None:
         endpoint = urlsplit(self.path)
@@ -460,8 +610,8 @@ class Handler(SimpleHTTPRequestHandler):
                                  "/api/combined"):
             self.send_error(404)
             return
-        if self.headers.get("X-Ontology-Canvas") != "1":
-            self._send_json(403, {"error": "missing X-Ontology-Canvas header"})
+        if self.headers.get("X-Semantic-Loom") != "1":
+            self._send_json(403, {"error": "missing X-Semantic-Loom header"})
             return
         try:
             length = int(self.headers.get("Content-Length", ""))
@@ -522,7 +672,7 @@ class Handler(SimpleHTTPRequestHandler):
             else:
                 project = json.loads(self.rfile.read(length))
                 warnings: list[str] = []
-                graph = generator.build_from_rows(project, warnings)
+                graph = build_project(project, warnings)
                 if endpoint.path == "/api/validate":
                     self._send_json(200, {"ok": True, "triples": len(graph), "warnings": warnings})
                 else:
@@ -541,6 +691,107 @@ class Handler(SimpleHTTPRequestHandler):
                     self.wfile.write(data)
         except (ValueError, UnicodeDecodeError) as error:
             self._send_json(400, {"error": str(error)})
+
+    def _do_model_client(self, path: str) -> None:
+        """Local model clients, the page relay and commands from the panel."""
+        if (len(self.headers.get_all("Host", [])) != 1
+                or len(self.headers.get_all("Origin", [])) > 1
+                or not mcp_bridge.local_origin_ok(self.headers.get("Host"), self.headers.get("Origin"),
+                                                  self.server.server_port)):
+            self._send_json(403, {"error": "Only this computer's Semantic Loom page and local clients may connect"})
+            return
+        if path != "/mcp" and self.headers.get("X-Semantic-Loom") != "1":
+            self._send_json(403, {"error": "missing X-Semantic-Loom header"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+            if not 0 <= length <= MAX_BODY:
+                raise ValueError
+            body = json.loads(self.rfile.read(length) or b"null")
+        except (ValueError, RecursionError):
+            self._send_json(400, {"error": "A JSON body of at most 10 MB is required"})
+            return
+        bridge = self.server.bridge
+        if path == "/mcp":
+            auth = self.headers.get("Authorization", "")
+            client_token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+            page = bridge.page_for_client(client_token)
+            if not page:
+                self._send_json(401, {"error": "A valid MCP token and a connected Semantic Loom tab are required. Check Connections in Semantic Loom."})
+                return
+            def handle(message):
+                return mcp_bridge.mcp_handle(bridge, page, message, APP_VERSION, client_token=client_token)
+
+            if isinstance(body, list):
+                answers = [answer for answer in map(handle, body) if answer]
+                reply = answers or None
+            else:
+                reply = handle(body)
+            if reply is None:
+                self.send_response(202)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            else:
+                self._send_json(200, reply)
+            return
+        if not isinstance(body, dict):
+            self._send_json(400, {"error": "A JSON object is required"})
+            return
+        page_id, token = body.get("page"), body.get("pageToken")
+        try:
+            if path == "/api/bridge/register":
+                page, status = bridge.register(page_id)
+                self._send_json(200, {**status, "pageToken": page.page_token,
+                                      "mcpUrl": f"http://127.0.0.1:{self.server.server_port}/mcp"})
+            elif path == "/api/bridge/next":
+                wait = min(max(float(body.get("wait", mcp_bridge.POLL_WAIT)), 0.0), mcp_bridge.POLL_WAIT)
+                self._send_json(200, bridge.next_calls(page_id, token, wait, body.get("revision")))
+            elif path == "/api/bridge/result":
+                value = {"error": str(body["error"])} if body.get("error") is not None else {"result": body.get("result")}
+                bridge.answer(page_id, token, str(body.get("id")), value)
+                self._send_json(200, {"ok": True})
+            elif path == "/api/bridge/client-token":
+                replace = body.get("replace", False)
+                if not isinstance(replace, bool):
+                    raise ValueError("replace must be true or false")
+                self._send_json(200, bridge.new_client_token(page_id, token, replace=replace))
+            elif path == "/api/bridge/mcp":
+                on = body.get("on")
+                if not isinstance(on, bool):
+                    raise ValueError("on must be true or false")
+                self._send_json(200, bridge.route_client(page_id, token, on))
+            elif path == "/api/bridge/leave":
+                bridge.leave(page_id, token)
+                self._send_json(200, {"ok": True})
+            elif path.startswith("/api/chat/"):
+                page = bridge.page_for_token(page_id, token)
+                self._do_chat(path, page, body)
+            else:
+                self.send_error(404)
+        except PermissionError as error:
+            self._send_json(403, {"error": str(error)})
+        except mcp_bridge.BridgeError as error:
+            self._send_json(500, {"error": str(error)})
+        except model_api.ModelError as error:
+            self._send_json(error.status, {"code": error.code, "error": str(error)})
+        except (TypeError, ValueError) as error:
+            self._send_json(400, {"error": str(error)})
+
+    def _do_chat(self, path: str, page: mcp_bridge.Page, body: dict) -> None:
+        chat = self.server.chat
+        command = body.get("command")
+        if path not in {"/api/chat/start", "/api/chat/events", "/api/chat/cancel"}:
+            self._send_json(404, {"error": "Unknown chat endpoint."})
+            return
+        if (path != "/api/chat/start" or "command" in body) and (not isinstance(command, str) or not command):
+            raise model_api.ModelError("invalid_request", "A command ID is required.")
+        if path == "/api/chat/start":
+            result = chat.start(page, body.get("text"), command, body.get("model"))
+        elif path == "/api/chat/events":
+            result = chat.events(page, command, body.get("after", 0), body.get("wait", mcp_bridge.POLL_WAIT))
+        else:
+            result = chat.cancel(page, command)
+        self._send_json(200, result)
 
     def _read_project_and_turtle(self, length: int, use: str) -> tuple[dict, bytes] | None:
         """Read a body of UTF-8 project JSON followed by raw Turtle bytes; None after an error reply."""
@@ -602,6 +853,9 @@ def create_server(port: int = 8765, import_map: dict[str, Path] | None = None,
     reads no other files for /api/imports (docs/imports.md).
     """
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    client_store = mcp_bridge.ClientTokenStore(model_api.config_path().with_name("mcp-client.json"))
+    server.bridge = mcp_bridge.Bridge(mcp_bridge.load_tools(ROOT), client_store)
+    server.chat = model_chat.Chat(server.bridge)
     server.import_resolver = generator.ImportResolver(import_map, catalogs)
     for warning in server.import_resolver.warnings:
         print(f"warning: {warning}")

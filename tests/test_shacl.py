@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from rdflib import BNode, Literal, URIRef
+from rdflib import BNode, Graph, Literal, URIRef
 from rdflib.collection import Collection
 from rdflib.namespace import RDF, SH, XSD
 
@@ -24,7 +24,7 @@ def _module(name: str, filename: str):
     return module
 
 
-gen = _module("shacl_generator", "simple-ontology-generator.py")
+gen = _module("shacl_generator", "generator.py")
 
 
 def ex(name: str) -> URIRef:
@@ -34,7 +34,7 @@ def ex(name: str) -> URIRef:
 def project(**changes) -> dict:
     """A small ontology with one node shape, one inline and one shared property shape."""
     value = {
-        "format": "simple-ontology/1",
+        "format": "semantic-loom/1",
         "metadata": {"ontoIRI": "https://example.org/onto", "defaultPrefix": "ex",
                      "prefixes": [f"ex={EX}"]},
         "classes": [{"id": "ex:Person"}, {"id": "ex:Organization"}],
@@ -203,6 +203,9 @@ def test_turtle_output_declares_sh():
      "node_shapes row 1: severity: expected sh:Violation, sh:Warning, sh:Info, got 'sh:Fatal'"),
     ("node_shapes", {"id": "ex:S", "deactivated": "yes"},
      "node_shapes row 1: deactivated: expected true or false, got 'yes'"),
+    ("node_shapes", {"id": "ex:S", "closed": "yes"}, "node_shapes row 1: closed: expected true or false"),
+    ("node_shapes", {"id": "ex:S", "ignoredProperties": ["ex:Person"]},
+     "node_shapes row 1: ignoredProperties: 'ex:Person' is a class, not a property"),
     ("node_shapes", {"id": "ex:S", "message_english": "x"},
      "node_shapes row 1: invalid language tag in column 'message_english'"),
     ("node_shapes", {"id": "ex:name"},
@@ -246,6 +249,26 @@ def test_property_shape_errors(row, message):
     found = error(value)
     assert found.startswith("property_shapes row 4: ")
     assert message in found
+
+
+@pytest.mark.parametrize(("column", "value", "message"), [
+    ("languageIn", ["pt_BR"], "expected a language tag or *"),
+    ("uniqueLang", "yes", "expected true or false"),
+    ("equals", ["ex:Person"], "is a class, not a property"),
+    ("disjoint", ["xsd:string"], "is a datatype, not a property"),
+    ("lessThan", ["unknown:limit"], "Unknown prefix 'unknown'"),
+    ("lessThanOrEquals", ['"not a property"'], "Not a CURIE/IRI"),
+    ("order", "1e2", "expected a decimal"),
+    ("order", "NaN", "expected a decimal"),
+    ("defaultValue", "unquoted", "neither a CURIE/IRI nor a literal"),
+    ("defaultValue", ["1", "2"], "single-valued column 'defaultValue'"),
+])
+def test_simple_property_parameter_errors(column, value, message):
+    p = project()
+    p["property_shapes"][0][column] = value
+    found = error(p)
+    assert found.startswith("property_shapes row 1: ")
+    assert column in found and message in found
 
 
 def test_duplicate_shape_ids_across_both_sheets():
@@ -304,6 +327,9 @@ def test_workbook_and_json_build_the_same_shapes(tmp_path):
     from rdflib.compare import isomorphic
     value = project()
     value["property_shapes"][2]["in"] = ['"a; b"', "ex:d"]
+    value["node_shapes"][0].update(closed="true", ignoredProperties=["rdf:type", "rdfs:label"])
+    value["property_shapes"][0].update(languageIn=["en", "pt-BR"], uniqueLang="false", order="1.5",
+                                       defaultValue='"a; b"', equals=["ex:otherName", "rdfs:label"])
     workbook = _workbook(tmp_path, value)
     assert isomorphic(gen.build_from_excel(workbook), build(value))
     out = tmp_path / "shapes.json"
@@ -312,6 +338,8 @@ def test_workbook_and_json_build_the_same_shapes(tmp_path):
     assert converted["property_shapes"][2]["in"] == ['"a; b"', "ex:d"]
     assert converted["node_shapes"][0]["name_en"] == "Person"
     assert converted["node_shapes"][0]["property"] == ["ex:NameShape"]
+    assert converted["node_shapes"][0]["ignoredProperties"] == ["rdf:type", "rdfs:label"]
+    assert converted["property_shapes"][0]["languageIn"] == ["en", "pt-BR"]
     assert "sh=http://www.w3.org/ns/shacl#" in converted["metadata"]["prefixes"]
     assert isomorphic(gen.build_from_rows(converted), build(value))
 
@@ -365,6 +393,63 @@ def test_import_round_trips_the_generated_shapes():
     assert "sh=http://www.w3.org/ns/shacl#" not in imported["metadata"]["prefixes"]  # a built-in
 
 
+@pytest.mark.parametrize("flag", ["true", "false"])
+@pytest.mark.parametrize("default", ['"A; B"@en', '"plain"^^xsd:string', "ex:someone", "<tag:example.org,2026:value>", "42"])
+def test_simple_shacl_parameters_import_and_build(flag, default):
+    graph = build(project())
+    graph.parse(data=f"""
+        @prefix ex: <{EX}> .
+        @prefix sh: <{SH}> .
+        @prefix rdf: <{RDF}> .
+        @prefix xsd: <{XSD}> .
+        ex:PersonShape sh:closed {flag} ; sh:ignoredProperties (rdf:type ex:extra) .
+        ex:NameShape sh:languageIn ("en" "pt-BR" "*") ; sh:uniqueLang {flag} ;
+            sh:equals ex:a, ex:b ; sh:disjoint ex:a, ex:b ;
+            sh:lessThan ex:c, ex:d ; sh:lessThanOrEquals ex:c, ex:d ;
+            sh:order -2.50 ; sh:defaultValue {default} .
+    """, format="turtle")
+    imported = round_trip(graph)
+    person = next(row for row in imported["node_shapes"] if row["id"] == "ex:PersonShape")
+    name = next(row for row in imported["property_shapes"] if row["id"] == "ex:NameShape")
+    assert person["closed"] == name["uniqueLang"] == flag
+    assert person["ignoredProperties"] == ["rdf:type", "ex:extra"]
+    assert name["languageIn"] == ["en", "pt-BR", "*"]
+    assert name["equals"] == name["disjoint"] == ["ex:a", "ex:b"]
+    assert name["lessThan"] == name["lessThanOrEquals"] == ["ex:c", "ex:d"]
+    assert name["order"] == "-2.50" and name["defaultValue"] == default
+    parts = gen.split_mixed_graph(graph)
+    assert parts["rules"] == parts["unassigned"] == set()
+    assert parts["project"]["node_shapes"] == imported["node_shapes"]
+    assert parts["project"]["property_shapes"] == imported["property_shapes"]
+
+
+@pytest.mark.parametrize("order, datatype", [("2", XSD.integer), ("-3", XSD.integer), ("2.", XSD.decimal),
+                                             ("+.50", XSD.decimal)])
+def test_order_exports_as_turtle_reads_the_number(order, datatype):
+    p = project()
+    p["property_shapes"][0]["order"] = order
+    graph = build(p)
+    turtle = gen.serialize_turtle(graph)
+    Graph().parse(data=turtle, format="turtle")
+    parsed, _, _ = server.parse_instance_turtle(turtle.encode())
+    assert parsed.value(ex("NameShape"), SH.order) == Literal(order, datatype=datatype, normalize=False)
+    assert round_trip(graph)["property_shapes"][0]["order"] == order
+
+
+def test_import_reads_an_integer_order():
+    """sh:order 1 in Turtle is an xsd:integer; it fits the order cell (#52)."""
+    graph = Graph().parse(data=f"""@prefix ex: <{EX}> . @prefix sh: <http://www.w3.org/ns/shacl#> .
+        @prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+        <https://example.org/onto> a owl:Ontology . ex:Person a owl:Class . ex:name a owl:DatatypeProperty .
+        ex:S a sh:NodeShape ; sh:targetClass ex:Person ;
+            sh:property [ sh:path ex:name ; sh:order 1 ] , [ sh:path ex:name ; sh:order "2"^^xsd:decimal ] .""",
+        format="turtle")
+    parts = gen.split_mixed_graph(graph)
+    orders = [r["order"] for r in parts["project"]["property_shapes"]]
+    assert orders == ["1"]  # "2"^^xsd:decimal would come back as an integer, so its shape keeps it in the rule file
+    assert (None, SH.order, Literal("2", datatype=XSD.decimal)) in gen.subgraph(graph, parts["rules"])
+
+
 def test_import_round_trips_the_example_template():
     imported = round_trip(gen.build_from_json(ROOT / "data" / "example.json"))
     assert [row["id"] for row in imported["node_shapes"]] == ["ex:RoomShape"]
@@ -394,7 +479,8 @@ ex:PersonShape a sh:NodeShape ;
     sh:closed true ;
     sh:property [ sh:path ex:name ; sh:minCount 1 ; sh:datatype xsd:string ] ,
                 [ sh:path [ sh:inversePath ex:knows ] ; sh:minCount 1 ] ,
-                [ sh:path ex:email ; sh:or ( [ sh:datatype xsd:string ] [ sh:nodeKind sh:IRI ] ) ] .
+                [ sh:path ex:email ; sh:or ( [ sh:datatype xsd:string ] [ sh:nodeKind sh:IRI ] ) ] ,
+                [ sh:path ex:phone ; sh:sparql [ a sh:SPARQLConstraint ; sh:select "SELECT $this WHERE { $this <urn:loom:never> ?x }" ] ] .
 """
 
 
@@ -403,13 +489,16 @@ def test_import_maps_the_v1_subset_and_reports_the_rest():
     warnings: list[str] = []
     imported = gen.import_graph(Graph().parse(data=EXTERNAL, format="turtle"), warnings)
     rows = imported["property_shapes"]
-    assert [(row["shape"], row["path"]) for row in rows] == [("ex:PersonShape", "ex:email"), ("ex:PersonShape", "ex:name")]
+    assert [(row["shape"], row["path"]) for row in rows] == [
+        ("ex:PersonShape", "^ex:knows"), ("ex:PersonShape", "ex:email"), ("ex:PersonShape", "ex:name"),
+        ("ex:PersonShape", "ex:phone")]
+    email = next(row for row in rows if row["path"] == "ex:email")
+    assert email["or"] == ["_:email-or-1", "_:email-or-2"]   # anonymous shapes as _: rows (#55)
     name = next(row for row in rows if row["path"] == "ex:name")
     assert name["minCount"] == "1" and name["datatype"] == "xsd:string"
     reported = "\n".join(warnings)
-    assert "shacl#closed" in reported           # a node-shape parameter outside v1
-    assert "shacl#inversePath" in reported      # a complex path: its whole property shape
-    assert "shacl#or" in reported               # a nested shape inside a property shape
+    assert imported["node_shapes"][0]["closed"] == "true"
+    assert "shacl#sparql" in reported           # SHACL-SPARQL: its whole property shape
     assert warnings[-1].startswith("not imported: ") and warnings[-1].endswith(" triple(s) total")
     # The imported part builds; untyped blank-node property shapes gain a type.
     graph = gen.build_from_rows(imported)
@@ -443,6 +532,31 @@ def validation_project() -> dict:
 
 def validate(data: str = DATA, **request):
     return server.validate_shacl({"project": validation_project(), "data": data, "format": "ttl", **request})
+
+
+def test_simple_shacl_parameters_validate():
+    p = project(node_shapes=[{"id": "ex:Simple", "targetNode": ["ex:ann", "ex:bob"], "closed": "true",
+                              "ignoredProperties": ["rdf:type", "ex:equal", "ex:distinct", "ex:upper", "ex:ceiling"]}],
+                property_shapes=[
+                    {"shape": "ex:Simple", "path": "ex:name", "languageIn": ["en", "pt"], "uniqueLang": "true",
+                     "order": "1.5", "defaultValue": '"default"'},
+                    {"shape": "ex:Simple", "path": "ex:age", "equals": ["ex:equal"], "disjoint": ["ex:distinct"],
+                     "lessThan": ["ex:upper"], "lessThanOrEquals": ["ex:ceiling"]},
+                ])
+    data = Graph().parse(data=f"""
+        @prefix ex: <{EX}> .
+        ex:ann a ex:Person ; ex:name "Ann"@en, "Annie"@en, "Anne"@fr ;
+            ex:age 2 ; ex:equal 3 ; ex:distinct 2 ; ex:upper 2 ; ex:ceiling 1 ; ex:extra true .
+        ex:bob a ex:Person ; ex:name "Bob"@pt-BR ; ex:age 2 ;
+            ex:equal 2 ; ex:distinct 3 ; ex:upper 3 ; ex:ceiling 2 .
+    """, format="turtle")
+    report = gen.validate_data(p, data, include_ontology=False)
+    assert not report["conforms"]
+    results = report["results"]
+    assert {r["focusNode"] for r in results} == {"ex:ann"}
+    assert {r["constraint"] for r in results} == {
+        "Closed", "LanguageIn", "UniqueLang", "Equals", "Disjoint", "LessThan", "LessThanOrEquals"}
+    assert [r["path"] for r in results if r["constraint"] == "Closed"] == ["ex:extra"]
 
 
 def test_validation_reports_results_with_their_shape_rows():
@@ -525,7 +639,7 @@ def test_validate_shacl_endpoint():
 
     def post(value, headers=None):
         request = Request(base, data=json.dumps(value).encode(), method="POST",
-                          headers={"Content-Type": "application/json", **({"X-Ontology-Canvas": "1"} if headers is None else headers)})
+                          headers={"Content-Type": "application/json", **({"X-Semantic-Loom": "1"} if headers is None else headers)})
         try:
             with urlopen(request) as response:
                 return response.status, json.loads(response.read())
@@ -621,3 +735,91 @@ def test_cli_example_and_sample_data_match_the_help_guide(tmp_path, capsys):
     assert out[1].replace(str(data), "tests/fixtures/shacl-rooms.ttl") in help_text
     for line in out[2:4]:
         assert line in help_text
+
+
+# ---- value constraints on node shapes ---------------------------------------------------
+
+NODE_LEVEL = {"id": "ex:LinkShape", "targetObjectsOf": ["ex:worksFor"], "class": ["ex:Organization"],
+              "nodeKind": "sh:IRI", "pattern": "^https://example\\.org/", "flags": "i", "minLength": "5",
+              "maxLength": "60", "in": ["ex:acme", "ex:globex", '"x; y"'], "hasValue": "ex:acme"}
+
+
+def node_level_project(**changes) -> dict:
+    value = project()
+    value["node_shapes"].append({**NODE_LEVEL, **changes})
+    return value
+
+
+def test_node_shape_constraints_build_on_the_focus_node():
+    graph = build(node_level_project(datatype="xsd:string", minInclusive="0", maxExclusive="9"))
+    shape = ex("LinkShape")
+    assert (shape, SH["class"], ex("Organization")) in graph and (shape, SH.nodeKind, SH.IRI) in graph
+    assert (shape, SH.datatype, XSD.string) in graph and (shape, SH.minInclusive, Literal(0)) in graph
+    assert (shape, SH.pattern, Literal("^https://example\\.org/")) in graph and (shape, SH.flags, Literal("i")) in graph
+    assert (shape, SH.minLength, Literal(5)) in graph and (shape, SH.hasValue, ex("acme")) in graph
+    assert len(list(Collection(graph, next(graph.objects(shape, SH["in"]))))) == 3
+    assert not list(graph.objects(shape, SH.minCount))
+
+
+@pytest.mark.parametrize("column", ["minCount", "maxCount"])
+def test_counts_on_a_node_shape_are_an_error(column):
+    message = error(node_level_project(**{column: "1"}))
+    assert "node_shapes row 2" in message and column in message and "property shape" in message
+
+
+def test_node_shape_constraint_errors():
+    assert "nodeKind" in error(node_level_project(nodeKind="sh:Nothing"))
+    assert "flags" in error(node_level_project(pattern="", flags="i"))
+
+
+def test_import_round_trips_node_shape_constraints():
+    imported = round_trip(build(node_level_project(datatype="xsd:string", minInclusive="0", maxExclusive="9")))
+    row = next(row for row in imported["node_shapes"] if row["id"] == "ex:LinkShape")
+    assert row["class"] == ["ex:Organization"] and row["nodeKind"] == "sh:IRI" and row["datatype"] == "xsd:string"
+    assert row["in"] == ["ex:acme", "ex:globex", '"x; y"'] and row["hasValue"] == "ex:acme"
+    assert row["pattern"] == "^https://example\\.org/" and row["flags"] == "i" and row["maxExclusive"] == "9"
+    assert "minCount" not in row
+
+
+def test_import_keeps_node_shape_constraints_out_of_the_rule_file():
+    graph = build(node_level_project())
+    consumed: set = set()
+    rows: list = []
+    imported = gen.import_graph(graph, [], consumed_out=consumed, shape_rows_out=rows)
+    assert any(row["id"] == "ex:LinkShape" for row in imported["node_shapes"])
+    rest = [t for t in graph.triples((ex("LinkShape"), None, None)) if t not in consumed
+            and t[1] not in (SH["in"],)]
+    assert rest == []
+    _, left_out = gen.unsupported_shacl(graph, consumed, imported, rows)
+    assert ex("LinkShape") not in left_out
+
+
+ONLY = {"class": [], "in": [], "hasValue": "", "pattern": "", "flags": "", "minLength": "", "maxLength": "",
+        "nodeKind": ""}
+PREFIX = "@prefix ex: <https://example.org/onto#> .\n"
+
+
+def link_results(data: str, **changes) -> list:
+    """Results of ex:LinkShape for data, with only the given constraints on it."""
+    report = server.validate_shacl({"project": node_level_project(**{**ONLY, **changes}),
+                                    "data": PREFIX + data, "format": "ttl"})
+    return [r for r in report["results"] if r["shapeId"] == "ex:LinkShape"]
+
+
+@pytest.mark.parametrize("changes, good, bad, constraint", [
+    ({"class": ["ex:Organization"]}, "ex:acme", "ex:bob", "Class"),
+    ({"in": ["ex:acme", "ex:globex"]}, "ex:globex", "ex:bob", "In"),
+    ({"pattern": "^https://example\\.org/onto#a"}, "ex:acme", "ex:bob", "Pattern"),
+    ({"hasValue": "ex:acme"}, "ex:acme", "ex:bob", "HasValue"),
+    ({"nodeKind": "sh:IRI"}, "ex:acme", '"text"', "NodeKind"),
+    ({"minLength": "30"}, "ex:acme", "ex:acme", None),
+])
+def test_pyshacl_checks_node_shape_constraints_on_the_focus_node(changes, good, bad, constraint):
+    data = "ex:acme a ex:Organization . ex:bob a ex:Person .\nex:ann ex:worksFor {} .\n"
+    if constraint is None:
+        assert link_results(data.format(good), **changes)[0]["constraint"] == "MinLength"
+        return
+    assert link_results(data.format(good), **changes) == []
+    results = link_results(data.format(bad), **changes)
+    assert len(results) == 1 and results[0]["constraint"] == constraint
+    assert results[0]["shape"] == {"sheet": "node_shapes", "row": 2} and results[0]["focusNode"] != ""

@@ -216,8 +216,8 @@ html = [
 ]
 
 [[package]]
-name = "simple-ontology-generator"
-version = "0.3.0"
+name = "semantic-loom"
+version = "0.4.0"
 source = { virtual = "." }
 dependencies = [
     { name = "openpyxl" },

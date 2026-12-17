@@ -22,9 +22,9 @@ const assert = require("node:assert/strict");
         { class_id: "ex:Publication", property: "ex:title", constraint: "owl:hasValue", value: '"a; b"' },
       ],
     };
-    const project = () => page.evaluate(() => window.__ontologyCanvas.project);
-    const lint = () => page.evaluate(() => window.__ontologyCanvas.lint());
-    await page.evaluate((p) => window.__ontologyCanvas.load(p), fixture);
+    const project = () => page.evaluate(() => window.__semanticLoom.project);
+    const lint = () => page.evaluate(() => window.__semanticLoom.lint());
+    await page.evaluate((p) => window.__semanticLoom.load(p), fixture);
 
     // Unions load as "A; B", save as JSON lists; single values and literals stay strings.
     let p = await project();
@@ -33,7 +33,7 @@ const assert = require("node:assert/strict");
     assert.deepEqual(p.data_properties.map((d) => [d.range_datatype, d.range_mode]), [[["xsd:string", "xsd:anyURI"], "union"], ["xsd:string", ""]]);
     assert.deepEqual((await lint()).filter((m) => m.sev === "error"), []);
     const validation = await page.evaluate(async (pr) =>
-      (await fetch("api/validate", { method: "POST", headers: { "X-Ontology-Canvas": "1" }, body: JSON.stringify(pr) })).json(), p);
+      (await fetch("api/validate", { method: "POST", headers: { "X-Semantic-Loom": "1" }, body: JSON.stringify(pr) })).json(), p);
     assert.ok(validation.ok, JSON.stringify(validation));
 
     // A union restriction is a row in its class, not a line to one of the members.
@@ -64,7 +64,7 @@ const assert = require("node:assert/strict");
     // Mixing classes and datatypes in a union on an external property is reported.
     const mixed = structuredClone(fixture);
     mixed.restrictions = [{ class_id: "ex:Publication", property: "schema:identifier", constraint: "owl:allValuesFrom", value: ["xsd:string", "ex:Person"] }];
-    await page.evaluate((m) => window.__ontologyCanvas.load(m), mixed);
+    await page.evaluate((m) => window.__semanticLoom.load(m), mixed);
     assert.ok((await lint()).some((m) => m.sev === "error" && /mixes classes and datatypes/.test(m.msg)));
     assert.deepEqual(errors, []);
     console.log("PASS union fillers and data property range unions in the editor");

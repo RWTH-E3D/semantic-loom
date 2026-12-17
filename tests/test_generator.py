@@ -12,7 +12,7 @@ from rdflib.compare import isomorphic
 from rdflib.namespace import DCTERMS, OWL, RDF, RDFS, SKOS, XSD
 
 ROOT = Path(__file__).resolve().parent.parent
-_spec = importlib.util.spec_from_file_location("generator", ROOT / "scripts/simple-ontology-generator.py")
+_spec = importlib.util.spec_from_file_location("generator", ROOT / "scripts/generator.py")
 gen = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gen)
 
@@ -264,7 +264,7 @@ BUILTIN_PREFIXES = {prefix: str(namespace) for prefix, namespace in gen.BUILTIN_
 def test_normalized_export_adds_standard_builtin_prefixes():
     """Exports name the standard built-in bindings explicitly, once each, with declared ones kept."""
     project = {
-        "format": "simple-ontology/1",
+        "format": "semantic-loom/1",
         "metadata": {"title": "Builtins", "prefix": "", "ontoIRI": EX, "versionInfo": "1.0",
                      "prefixes": ["ex=https://example.org/terms/", "geo=http://www.opengis.net/ont/geosparql#"]},
         "classes": [{"id": "ex:A", "label_en": "A"}],
@@ -302,7 +302,7 @@ def test_cli_json_export_names_standard_builtin_prefixes(tmp_path):
     """The JSON a CLI run writes carries the built-in bindings alongside the project's own."""
     source = tmp_path / "project.json"
     source.write_text(json.dumps({
-        "format": "simple-ontology/1",
+        "format": "semantic-loom/1",
         "metadata": {"title": "Builtins", "prefix": "", "ontoIRI": EX, "versionInfo": "1.0",
                      "prefixes": ["ex=https://example.org/terms/"]},
         "classes": [{"id": "ex:A", "label_en": "A"}],
@@ -331,7 +331,7 @@ def test_written_ttl_declares_every_used_prefix(tmp_path):
     """The exported Turtle declares every prefix the graph uses, built-ins included, and stays isomorphic."""
     source = tmp_path / "project.json"
     source.write_text(json.dumps({
-        "format": "simple-ontology/1",
+        "format": "semantic-loom/1",
         "metadata": {"title": "Builtins", "prefix": "", "ontoIRI": "https://example.org/o/", "versionInfo": "1.0",
                      "prefixes": ["ex=https://example.org/terms/"]},
         "classes": [{"id": "ex:A", "label_en": "A", "definition_en": "d"}],

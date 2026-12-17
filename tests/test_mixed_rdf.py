@@ -23,7 +23,7 @@ def module(name, filename):
     return result
 
 
-gen = module("mixed_generator", "simple-ontology-generator.py")
+gen = module("mixed_generator", "generator.py")
 server = module("mixed_server", "gui-server.py")
 
 
@@ -33,7 +33,7 @@ class Request:
 
     def __init__(self, path, body, headers=None):
         self.path = path
-        self.headers = {"Content-Length": str(len(body)), "X-Ontology-Canvas": "1", **(headers or {})}
+        self.headers = {"Content-Length": str(len(body)), "X-Semantic-Loom": "1", **(headers or {})}
         self.rfile = __import__("io").BytesIO(body)
         self.wfile = __import__("io").BytesIO()
 
@@ -82,8 +82,8 @@ def source_graph() -> Graph:
 def test_preview_counts_every_statement_once():
     response = import_file(FIXTURE.read_bytes())
     counts = response["counts"]
-    assert counts == {"ontology": 13, "shapes": 6, "instances": 16, "unassigned": 9, "loss": 0}
-    assert sum(counts[k] for k in ("ontology", "shapes", "instances", "unassigned")) == len(source_graph())
+    assert counts == {"ontology": 13, "shapes": 6, "rules": 0, "instances": 16, "unassigned": 9, "loss": 0}
+    assert sum(counts[k] for k in ("ontology", "shapes", "rules", "instances", "unassigned")) == len(source_graph())
     assert "ex:Room owl:hasKey _:b" in "\n".join(response["unassigned"])
     assert any(line.endswith("rdf:type owl:AllDifferent") for line in response["unassigned"])
     assert response["warnings"] == []

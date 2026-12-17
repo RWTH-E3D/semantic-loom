@@ -13,13 +13,13 @@ to a local file. The same map is used for two things:
 The map never goes into the ontology or the JSON project: local paths differ per
 machine.
 
-For several projects open in the Canvas, **Export bundle** produces a ZIP with
+For several projects open in Semantic Loom, **Export bundle** produces a ZIP with
 all open ontologies and a `catalog-v001.xml` using relative paths. Extract it
 before opening a Turtle file in Protégé. See [Working with several projects](multi-project.md).
 
 ## Import map sources
 
-Both `scripts/simple-ontology-generator.py` and `scripts/gui-server.py` accept:
+Both `scripts/generator.py` and `scripts/gui-server.py` accept:
 
 - `--import-map KEY=PATH` (repeatable). `KEY` is an import IRI, or the prefix of a
   legacy `prefix=IRI` entry in `importsOnto`. `PATH` is relative to the current directory.
@@ -44,7 +44,7 @@ unless `--no-catalog` is given:
 ```xml
 <?xml version="1.0" encoding="UTF-8" standalone="no"?>
 <catalog prefer="public" xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog">
-    <uri id="simple-ontology-generator" name="https://example.org/onto/core/" uri="core.ttl"/>
+    <uri id="semantic-loom" name="https://example.org/onto/core/" uri="core.ttl"/>
 </catalog>
 ```
 
@@ -73,7 +73,7 @@ unless `--no-catalog` is given:
 The server reads only files named by its own import map — never a path sent by
 the client.
 
-`POST /api/imports` (header `X-Ontology-Canvas: 1`) with the JSON project as body:
+`POST /api/imports` (header `X-Semantic-Loom: 1`) with the JSON project as body:
 
 ```json
 {

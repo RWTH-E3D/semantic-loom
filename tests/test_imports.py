@@ -26,7 +26,7 @@ def _module(name: str, filename: str):
     return module
 
 
-gen = _module("generator_import_tests", "simple-ontology-generator.py")
+gen = _module("generator_import_tests", "generator.py")
 server_module = _module("gui_server_import_tests", "gui-server.py")
 
 
@@ -213,7 +213,7 @@ def server(import_map=None, catalogs=None):
 
 def post(base, endpoint, body, header=True):
     data = body if isinstance(body, bytes) else json.dumps(body).encode()
-    headers = {"Content-Type": "application/json", **({"X-Ontology-Canvas": "1"} if header else {})}
+    headers = {"Content-Type": "application/json", **({"X-Semantic-Loom": "1"} if header else {})}
     try:
         with urlopen(Request(base + endpoint, data=data, headers=headers)) as response:
             return response.status, json.loads(response.read())

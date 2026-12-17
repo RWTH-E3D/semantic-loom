@@ -11,7 +11,7 @@ from rdflib import BNode, Graph, Namespace, OWL, RDF, RDFS
 from rdflib.compare import isomorphic
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("generator_manchester", ROOT / "scripts/simple-ontology-generator.py")
+spec = importlib.util.spec_from_file_location("generator_manchester", ROOT / "scripts/generator.py")
 gen = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gen)
 

@@ -8,7 +8,7 @@ ontology from either input through the same code path.
 
 ```json
 {
-  "format": "simple-ontology/1",
+  "format": "semantic-loom/1",
   "metadata": {
     "title": "Building Topology", "description": "", "defaultPrefix": "ex",
     "ontoIRI": "https://example.org/onto/", "versionInfo": "0.1",
@@ -69,7 +69,7 @@ ontology from either input through the same code path.
   `annotation_properties`, `datatypes`, `node_shapes` and `property_shapes`
   are optional. Every column except `id` / `class_id` (and `path` on
   `property_shapes`) is optional.
-- `format` is optional; when present it must be `simple-ontology/1`.
+- `format` is optional; when present it must be `semantic-loom/1`.
 - `layout` is GUI state only and is ignored by the generator. Unknown top-level
   keys are ignored as well. Layout keys are class ids (or external term ids);
   `prop:<id>` keys hold the position of an object property's hub node in the GUI.
@@ -80,7 +80,7 @@ ontology from either input through the same code path.
 - Non-fatal OWL 2 DL issues are reported as warnings (CLI: `warning: ...` on
   stderr; server: `warnings` list), the output is still written.
 - Every POST to the local server's `/api/*` endpoints requires the
-  `X-Ontology-Canvas: 1` request header.
+  `X-Semantic-Loom: 1` request header.
 
 ## `metadata`
 
@@ -120,7 +120,7 @@ preferring an untagged value, then English; additional values remain in
 with a trailing `#` or `/` is selected as the default term prefix when no
 prefix is bound to the exact ontology IRI. An explicit `owl:versionIRI` fills
 `versionIRI` even when it equals the IRI derived from `versionInfo`.
-The Canvas Ontology panel edits `titleLang` and `descriptionLang` alongside their
+The Ontology panel edits `titleLang` and `descriptionLang` alongside their
 texts. For other quoted literal annotations, its language input edits the
 `@lang` suffix while the project stores the usual `PROPERTY="text"@lang` entry.
 
@@ -140,7 +140,7 @@ an error, as is a class listed as disjoint with itself.
 
 ## `equivalentClassExpression` (classes)
 
-Enter a Manchester class expression in the Canvas class inspector under
+Enter a Manchester class expression in the class inspector under
 **Equivalent class definition**, in the `equivalentClassExpression` column of the
 Excel `classes` sheet, or in the matching JSON field.
 
@@ -179,7 +179,7 @@ conditions for class membership.
   counts children who are Persons. See the [Protégé class expression syntax reference](https://protegeproject.github.io/protege/class-expression-syntax/).
 
 For multiple definitions, separate the expressions with a semicolon (`;`) in
-the Canvas or Excel. A semicolon within an angle-bracketed IRI stays part of
+Semantic Loom or Excel. A semicolon within an angle-bracketed IRI stays part of
 that IRI. Use an array of strings for multiple definitions in JSON.
 
 ```json
@@ -348,7 +348,7 @@ any ontology produced by this generator.
 SHACL shapes check instance data (an ABox) against fixed rules, while the OWL
 sheets describe the vocabulary. The two optional shape sheets are written into
 the same graph, so an exported Turtle file holds the ontology and its shapes.
-The Canvas edits them in its Shapes view; see [Help](help.md).
+Semantic Loom edits them in its Shapes view; see [Help](help.md).
 
 ```json
 "node_shapes": [
@@ -376,14 +376,28 @@ ex:IdentifierShape a sh:PropertyShape ; sh:path ex:identifier ;
 
 | column | values | RDF |
 |---|---|---|
-| `id` | required, CURIE/IRI | the shape |
+| `id` | required, CURIE/IRI, or `_:label` for an anonymous shape (see "Nested shapes") | the shape |
 | `targetClass` | multi, classes | `sh:targetClass` |
 | `targetNode` | multi, values (see below) | `sh:targetNode` |
 | `targetSubjectsOf`, `targetObjectsOf` | multi, properties | `sh:targetSubjectsOf`, `sh:targetObjectsOf` |
 | `property` | multi, ids of property shapes **with an id** in this project | `sh:property` |
+| `datatype`, `class`, `nodeKind`, `pattern`, `flags`, `minLength`, `maxLength`, `minInclusive`, `maxInclusive`, `minExclusive`, `maxExclusive`, `in`, `hasValue` | value constraints, as on property shapes (below) | the same `sh:` predicates, on the shape itself |
+| `node` | multi, ids of node shapes, or `_:` ids in this project | `sh:node` |
+| `or`, `and`, `xone` | multi, ids of shapes (named or `_:`), in order | `sh:or ( … )`, `sh:and ( … )`, `sh:xone ( … )` (an RDF list in the given order) |
+| `not` | one shape id (named or `_:`) | `sh:not` |
+| `closed` | `true`/`false`, empty = false | `sh:closed` (`xsd:boolean`) |
+| `ignoredProperties` | multi, properties allowed on a closed shape in addition to its property paths | `sh:ignoredProperties ( … )` (an RDF list of property IRIs) |
 | `severity` | `sh:Violation`, `sh:Warning` or `sh:Info`; empty = Violation | `sh:severity` |
 | `deactivated` | `true`/`false`, empty = false | `sh:deactivated true` |
 | `name`, `description`, `message` | text, also `<name>_<lang>` such as `message_en` | `sh:name`, `sh:description`, `sh:message` |
+
+The value constraints of a node shape apply to each focus node itself, not to
+the values of a property. For example, a node shape with `targetObjectsOf`
+`ex:worksFor` and `class` `ex:Organization` requires every object of
+`ex:worksFor` to be an `ex:Organization`. `minCount` and `maxCount` are not
+allowed on a node shape: a node has no values to count. Build and the lint
+report an error for them, and import leaves a node shape that has them in the
+rule file.
 
 ### `property_shapes` (`sh:PropertyShape`)
 
@@ -397,9 +411,9 @@ A property shape constrains the values of one property on each focus node.
 
 | column | values | RDF |
 |---|---|---|
-| `id` | optional, CURIE/IRI | a named shape; empty = blank node |
+| `id` | optional, CURIE/IRI, or `_:label` for an anonymous shape | a named shape; empty = blank node |
 | `shape` | the owning node shape's `id` | `<shape> sh:property <this>` |
-| `path` | required, one property (CURIE/IRI) | `sh:path` |
+| `path` | required, a property (CURIE/IRI) or a property path (see below) | `sh:path` |
 | `minCount`, `maxCount` | non-negative integer | `sh:minCount`, `sh:maxCount` (`xsd:integer`) |
 | `datatype` | one datatype | `sh:datatype` |
 | `class` | multi, classes (all must hold) | `sh:class` |
@@ -409,39 +423,124 @@ A property shape constrains the values of one property on each focus node.
 | `minInclusive`, `maxInclusive`, `minExclusive`, `maxExclusive` | a literal (see below) | the same `sh:` predicates |
 | `in` | multi, values | `sh:in ( … )` (an RDF list in the given order) |
 | `hasValue` | one value | `sh:hasValue` |
+| `node` | multi, ids of node shapes, or `_:` ids in this project | `sh:node` |
+| `or`, `and`, `xone` | multi, ids of shapes (named or `_:`), in order | `sh:or ( … )`, `sh:and ( … )`, `sh:xone ( … )` (an RDF list in the given order) |
+| `not` | one shape id (named or `_:`) | `sh:not` |
+| `qualifiedValueShape` | one node shape id, or a `_:` id | `sh:qualifiedValueShape` |
+| `qualifiedMinCount`, `qualifiedMaxCount` | non-negative integer; need a `qualifiedValueShape` | `sh:qualifiedMinCount`, `sh:qualifiedMaxCount` |
+| `qualifiedValueShapesDisjoint` | `true`/`false`, empty = false; needs a `qualifiedValueShape` | `sh:qualifiedValueShapesDisjoint true` |
+| `languageIn` | multi, basic language ranges such as `en`, `pt-BR` or `*` (any language tag) | `sh:languageIn ( … )` (an RDF list of string literals) |
+| `uniqueLang` | `true`/`false`, empty = false | `sh:uniqueLang` (`xsd:boolean`) |
+| `equals`, `disjoint` | multi, compare value sets with each of these properties on the focus node | the same `sh:` predicates, one triple per property |
+| `lessThan`, `lessThanOrEquals` | multi, compare each value with every value of each listed property on the focus node | the same `sh:` predicates, one triple per property |
+| `order` | one decimal such as `1` or `1.5`, for display | `sh:order`, as Turtle reads the number: `1` is `xsd:integer`, `1.5` is `xsd:decimal` |
+| `defaultValue` | one value, for display | `sh:defaultValue` |
 | `targetClass`, `targetNode`, `targetSubjectsOf`, `targetObjectsOf` | as on node shapes | targets of a standalone property shape |
 | `severity`, `deactivated`, `name`, `description`, `message` | as on node shapes | the same `sh:` predicates |
 
-Values (`targetNode`, `in`, `hasValue`, the four range columns) use the
+`path` takes a property, or a property path in SPARQL syntax:
+
+| written | path | RDF |
+|---|---|---|
+| `ex:p` | the property | `sh:path ex:p` |
+| `^ex:p` | inverse: the subjects that have the focus node as `ex:p` value | `[ sh:inversePath ex:p ]` |
+| `ex:a / ex:b` | sequence | `( ex:a ex:b )` |
+| `ex:a \| ex:b` | alternative | `[ sh:alternativePath ( ex:a ex:b ) ]` |
+| `ex:p*`, `ex:p+`, `ex:p?` | zero or more, one or more, zero or one | `[ sh:zeroOrMorePath ex:p ]`, `sh:oneOrMorePath`, `sh:zeroOrOnePath` |
+
+`^` binds tighter than `/`, and `/` tighter than `|`; parentheses group, so
+`^(ex:a | ex:b) / ex:c*` is one path. A modifier follows a property or a
+group: `^ex:p*` is the inverse of `ex:p*`, `(^ex:p)*` repeats the inverse.
+Inside a path a full IRI is written `<…>`; a path of one property may also be
+a bare IRI. Import writes paths in this form, with spaces around `/` and `|`
+and parentheses only where they are needed. Every property in a path is
+checked like a one-property path, and errors name it.
+
+Values (`targetNode`, `in`, `hasValue`, `defaultValue`, the four range columns) use the
 syntax of custom annotations: `"text"`, `"text"@lang`, `"lexical"^^datatype`,
 an integer, a decimal, `true`/`false`, a CURIE or `<IRI>`. Text must be
 quoted (`"red"`, not `red`); the range columns only take literals. In a
 workbook cell, `;` separates values outside quotes, so `"a; b"; "c"` is two
 values.
 
+`order` and `defaultValue` are written to RDF for tools that use them. They
+have no effect on validation.
+
 Checks (errors name the sheet and row, e.g. `property_shapes row 2: ...`):
 
 - shape ids are unique across both sheets; a shape may share its IRI with a
   class of this project, but not with a property or datatype. The class is
-  then itself the shape (an implicit class target): the Canvas's validator,
+  then itself the shape (an implicit class target): Semantic Loom's validator,
   pySHACL, checks every instance of that class;
-- `targetClass` and `class` must be classes, `datatype` a datatype, `path`
-  and the subjects/objects-of targets properties (not a class or datatype),
-  in the same way as the OWL sheets are checked;
+- `targetClass` and `class` must be classes, and `datatype` must be a datatype.
+  `path`, subjects/objects-of targets, property comparisons and
+  `ignoredProperties` must reference properties;
 - `property` entries must be shared property shapes of this project, and
-  `shape` must be a node shape of this project.
+  `shape` must be a node shape of this project;
+- `node` and `qualifiedValueShape` must name node shapes of this project, and a
+  qualified count or `qualifiedValueShapesDisjoint` needs a `qualifiedValueShape`.
 
 Warnings: a node shape without a target that is not also a class, a shared
 property shape no node shape uses and without a target, `minCount` greater
-than `maxCount` (or `minLength` greater than `maxLength`).
+than `maxCount` (or `minLength` greater than `maxLength`, `qualifiedMinCount` greater
+than `qualifiedMaxCount`), and a `qualifiedValueShape` without a qualified count, which
+checks nothing.
 
-Out of scope for now: complex paths (`sh:inversePath`, sequence and
-alternative paths), nested shapes (`sh:node`, `sh:and`, `sh:or`, `sh:not`,
-`sh:xone`, `sh:qualifiedValueShape`, property shapes inside property shapes),
-`sh:closed`, and SHACL rules and SPARQL constraints. On import they stay in the
-"not imported" report. A property shape with a complex path is not imported at
-all, so its constraints are reported rather than attached to the wrong
-property. Imported blank-node property shapes without `a sh:PropertyShape`
+### Nested shapes (`sh:or`, `sh:and`, `sh:xone`, `sh:not`)
+
+These constraints usually take anonymous shapes. A row of `node_shapes` or
+`property_shapes` whose `id` is written `_:label` is an anonymous shape: it is
+written as a blank node, with the same columns as any other row. The columns
+`or`, `and`, `xone` and `not` (and `node`, `qualifiedValueShape`) name it by
+that id. A `_:` property shape has a `path`; a `_:` node shape holds value
+constraints and its own property shapes (those name it in `shape`). The label
+is a project-local name that stays the same across saves; it never reaches the
+RDF.
+
+```turtle
+ex:PersonShape a sh:NodeShape ; sh:targetClass ex:Person ;
+  sh:property [ sh:path ex:contact ;
+    sh:or ( [ sh:datatype xsd:string ; sh:pattern "@" ]
+            [ sh:class ex:Address ] ) ] .
+```
+
+| sheet | id | shape | path | or | datatype | pattern | class |
+|---|---|---|---|---|---|---|---|
+| node_shapes | `ex:PersonShape` | | | | | | |
+| property_shapes | | `ex:PersonShape` | `ex:contact` | `_:contact-or-1; _:contact-or-2` | | | |
+| node_shapes | `_:contact-or-1` | | | | `xsd:string` | `@` | |
+| node_shapes | `_:contact-or-2` | | | | | | `ex:Address` |
+
+Rules:
+
+- A `_:` shape is used exactly once: by one `or`, `and`, `xone`, `not`, `node`,
+  `qualifiedValueShape` or `property` value. Unused, it checks nothing
+  (warning); used twice is an error. Reuse is what a named shape is for.
+- A `_:` shape has no targets (error): it runs only where it is used.
+- No reference cycles through any of these columns, named shapes included
+  (error); SHACL leaves recursive shapes undefined.
+- `minCount` and `maxCount` need a `path`, as for any node shape.
+- Errors name the row by its id, e.g. `_:contact-or-2: class ex:Adress is not
+  a class`.
+- Deleting a shape deletes the `_:` shapes it owns.
+
+Older versions of the generator reject a `_:` id as an unknown prefix.
+
+Import turns each blank-node shape that one `sh:or`, `sh:and`, `sh:xone`, `sh:not`,
+`sh:node` or `sh:qualifiedValueShape` uses into a `_:` row named after its parent:
+`_:<id or last path step>-<column>-<position>` (`_:contact-or-1`, `_:PersonShape-not`), with
+`-2`, `-3` … added on a clash. A blank node with `sh:path` becomes a property shape row.
+A blank node used in more than one place, or one with a target, does not fit the
+sheets; its top shape goes to the rule file with all of its `_:` rows. A shape
+also leaves with every shape it refers to that went to the rule file.
+
+Out of scope for now: SHACL rules and SPARQL constraints. Importing a file that has
+them (**Open project**) moves each shape that uses them, whole, into a
+rule file the project binds, `<name>.unsupported-shacl.ttl` (`bound_rules`), so
+validation still runs them and Semantic Loom exports them with the shapes; see [Help](help.md#open-a-file-that-mixes-ontology-shapes-and-instance-data).
+A path that is malformed, or a path node several shapes share, also moves its
+property shape there. The generator CLI's import still lists them as not
+imported. SHACL-SPARQL and SHACL-AF stay in rule files. Imported blank-node property shapes without `a sh:PropertyShape`
 gain that type when the project is built again; nothing else is added.
 
 ### `bound_rules` (rule files maintained elsewhere)
@@ -457,9 +556,17 @@ A bound rule file is referenced, never embedded: its text stays in the browser
 that bound it (see [Help](help.md#rule-files-maintained-elsewhere)). The generator
 ignores `bound_rules`; the shapes it exports come from the two shape sheets only.
 
+A rule file whose name ends in `.unsupported-shacl.ttl` is the SHACL import kept
+aside (see "SHACL shapes" above). Semantic Loom exports it with the shapes: its
+export requests (`/api/ttl` for `all` and `shapes`, `/api/combined`, `/api/bundle`)
+add the file's text to the project as `"kept_shacl": ["<Turtle>", …]`, which the
+server merges into the built graph. Definitions the rule file repeats from shapes
+that stayed in the sheets are written once. `kept_shacl` is never saved in the
+project JSON.
+
 ### `shapes_export` (where shapes are exported)
 
-`"shapes_export": "separate"` makes the Canvas export the shapes to a file of
+`"shapes_export": "separate"` makes Semantic Loom export the shapes to a file of
 their own, beside the ontology file. A project without it, or with
 `"ontology"`, exports them in the ontology file, as projects did before. New and
 imported projects get `"separate"` (see

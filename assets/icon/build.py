@@ -161,7 +161,7 @@ render(src[("dark", 2)], f"{web}/icon-192.png", 192)
 render(src[("dark", 2)], f"{web}/icon-512.png", 512)
 render(src[("dark", "sq")], f"{web}/icon-maskable-512.png", 512)
 write(f"{web}/site.webmanifest", json.dumps({
-    "name": "Simple Ontology Generator", "short_name": "SOG",
+    "name": "Semantic Loom", "short_name": "Loom",
     "icons": [{"src": "icon-192.png", "sizes": "192x192", "type": "image/png"},
               {"src": "icon-512.png", "sizes": "512x512", "type": "image/png"},
               {"src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}],

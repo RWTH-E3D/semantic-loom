@@ -1,6 +1,6 @@
 # Help and technical guide
 
-This guide covers the Canvas workflow and the command-line tools. For every
+This guide covers the Semantic Loom workflow and the command-line tools. For every
 field in a project, see the [JSON and workbook format](json-format.md).
 
 ## Requirements and start-up
@@ -27,10 +27,10 @@ server reads mapped files on your machine; a project's JSON stores ontology
 IRIs, not local paths. See [Local imports](imports.md) for maps and catalogs.
 
 The HTML page can be opened directly from `gui/index.html` to edit JSON and
-work with imports already open in another Canvas tab. Turtle export, RDF-file
+work with imports already open in another tab. Turtle export, RDF-file
 import, and mapped imports need the local server.
 
-## A first ontology in the Canvas
+## A first ontology in Semantic Loom
 
 1. Click the ontology title in the header. Enter an absolute **Ontology IRI**
    and a **Default term prefix**. Set a title, description, and language tags
@@ -105,6 +105,20 @@ dataset can also be opened alone in an empty tab. The file is checked on the
 local server; a file that does not parse shows the error and leaves the
 current data unchanged. Open more files to bind several datasets to the same
 project.
+
+A file that also holds an ontology or SHACL shapes (an `owl:Ontology` header,
+OWL classes or properties, shapes) does not open at once. A dialog lists its parts
+and asks what to open:
+
+- **Add the instance data to** the open project (the default). Only the statements
+  about individuals become a dataset, `<name>.instances.ttl`. The file's ontology is
+  not merged into the project. With **Bind the file's shapes**, on by default, all
+  its shapes are bound as a rule file, `<name>.shapes.ttl`, so **Validate** runs
+  them as written.
+- **Open as a new project**: the same as **Open project**, with the ontology, the
+  shapes and the instance data each in their place (see
+  [Open a file that mixes ontology, shapes and instance data](#open-a-file-that-mixes-ontology-shapes-and-instance-data)).
+  It needs the one `owl:Ontology` header a project has.
 
 Instances carry a round light-blue **I** mark and classes a square **C** mark, on the
 canvas, on the class names in ABox cards and in the legend, so ABox and TBox nodes are told
@@ -217,6 +231,14 @@ To add instances to a TBox that has no instance data yet, use
 or **+ New instance** in a class's inspector, which also fills in the class.
 This binds an empty dataset named after the project (`building-abox.ttl`)
 that uses the project's prefixes; its export declares only the prefixes it uses.
+Its instances get their own namespace, apart from the ontology's terms, as
+DBpedia keeps `dbo:` and `dbr:` apart: the dataset declares `inst:` as the
+ontology IRI followed by `/id/` (for `https://example.org/building`,
+`https://example.org/building/id/`; `inst2:` if the project already binds
+`inst`). The **New instance** form shows this namespace and lets you change it
+until an instance uses it. Data opened from a file keeps its IRIs; when its
+instances share the ontology's namespace, **Problems** notes it, without
+blocking anything.
 **Delete instance** removes every statement about it and every link to it.
 
 Each applied field, created instance and deleted instance is one step of the
@@ -264,7 +286,7 @@ same with or without this file.
 - Each exported version `prov:wasDerivedFrom` the version before it and
   `prov:wasGeneratedBy` a `prov:Activity`: the edits between the two exports,
   with their first and last time and a count of actions, undos and redos.
-- The software is the `prov:SoftwareAgent` (Simple Ontology Generator and its
+- The software is the `prov:SoftwareAgent` (Semantic Loom and its
   version). No person is recorded.
 - Exporting the same bytes again adds no version. Edits made after the last
   export are not described: export the instance data first, and the export
@@ -280,17 +302,47 @@ room has exactly one identifier such as RM-101". The ontology says what the
 terms mean; the shapes check a data file that uses them.
 
 1. Click **Shapes** in the header. The Shapes view replaces the canvas until
-   you click **Canvas**; the sidebar lists node shapes and shared property
+   you click **TBox**; the sidebar lists node shapes and shared property
    shapes first.
 2. Click **+ Node shape**, or **+ Node shape** in a class's inspector to start
    with that class as the target. A node shape picks its focus nodes: the
    instances of classes, specific nodes, or the subjects or objects of a
-   property.
+   property. Set **Closed** to **True** to allow only the property paths listed
+   by the shape. Add exceptions such as `rdf:type` under **Ignored properties**.
 3. In a node shape's card, click **+ Property constraint**. Each constraint
-   checks the values of one property: how many (min/max count), their
+   checks the values of one property, or of a path such as `^bot:interfaceOf`
+   (the elements an interface belongs to), `ex:a / ex:b`, `ex:a | ex:b` or
+   `ex:p*` (see [paths](json-format.md#shacl-shapes-node_shapes-property_shapes)): how many (min/max count), their
    datatype, class or node kind, a range (greater than, at most, …), a
-   pattern and length, allowed values (`sh:in`) or a required value. Severity
-   and a message in one or more languages are optional.
+   pattern and length, allowed values (`sh:in`) or a required value. Under
+   **Text, allowed values, required value**, add **Allowed languages** such as
+   `en` or `pt-BR` and set **Unique language** to allow at most one value per
+   language tag. Under **Compare with other properties**, add properties to
+   **Equals**, **Disjoint from**, **Less than**, or **Less than or equal to**.
+   The comparison uses the values of both properties on the same focus node.
+   **Order** and **Default value** are exported for tools that use them and have
+   no effect on validation. Severity and a message in one or more languages are
+   optional.
+   A node shape's own inspector has the value fields too, except the counts.
+   They check the focus node itself, for example that every object of a
+   property is an IRI of a class.
+   Both inspectors have **Must also conform to**: other node shapes of the
+   project that the checked nodes must meet too (`sh:node`). A property
+   constraint can also count only the values that meet a node shape: open
+   **Count values of a node shape**, pick the shape and set at least or at most
+   (`sh:qualifiedValueShape`). Renaming a node shape updates these references;
+   deleting one first asks, naming the shapes that refer to it, and then
+   removes the references.
+   Under **Logic**, a shape lists **Any of** (`sh:or`), **All of** (`sh:and`),
+   **Exactly one of** (`sh:xone`) and **Not** (`sh:not`). Each member is a card
+   with a one-line summary, an **Open** link and a remove button; **+ Add**
+   offers a value condition (datatype, class, pattern …), a property condition
+   (a path with counts) or an existing named node shape. A member is an anonymous shape
+   that belongs to its parent only: it shows in the parent's card, not in the
+   sidebar, and deleting the parent deletes it. To reuse a condition, make it a
+   named node shape and pick **An existing named node shape**. For example, a contact
+   that is either a string with `@` or an `ex:Address` is one property
+   constraint with **Any of** two value conditions.
 4. To use the same constraint in several node shapes, select it and click
    **Make shareable…**, which gives it an id. In another node shape, click
    **Reuse a shared shape…**.
@@ -323,7 +375,7 @@ terms mean; the shapes check a data file that uses them.
 
 *Live checks: an invalid value is reported in the status bar and the Problems panel before validation or export.*
 
-![The class inspector of ex:Window with its SHACL shapes section and the + Node shape button](images/shacl-class-shapes.png)
+![The class inspector of ex:Room with its SHACL shapes section, which lists ex:RoomShape, and the + Node shape button](images/shacl-class-shapes.png)
 
 *A class's inspector lists the shapes that target it; **+ Node shape** starts one for the class.*
 
@@ -354,8 +406,10 @@ runs as written: it is never edited, rebuilt or exported here, and it needs no
 `owl:Ontology` header. The project JSON records only its name, format and SHA-256
 (`bound_rules`); the text is kept with the project in this browser. A project
 opened from its JSON file elsewhere lists the rule file as *not in this browser*:
-click **Bind file…** to choose it again. A different file than the one recorded is
-bound with a notice that results may change.
+click **Bind file…** to choose it again. **Download** saves a rule file kept in
+this browser. A different file than the one recorded is bound with a notice that
+results may change. Results show IRIs with the prefixes of the project, the
+dataset and the rule files.
 
 In the ABox view, **Validate** checks the dataset shown against the project's
 shapes and every bound rule file. Each runs on its own while a spinner shows the
@@ -419,7 +473,7 @@ Redo is checked the same way, with the **Redo history**.
 
 #### Ontology changes and bound datasets
 
-An ontology edit, and its undo or redo, is never blocked, but the Canvas says
+An ontology edit, and its undo or redo, is never blocked, but Semantic Loom says
 what it means for the project's datasets:
 
 - **Rules changed.** A dataset's results depend on the shapes, the bound rule
@@ -449,13 +503,34 @@ instance data** or **Bind SHACL rules**. Each statement goes to one part:
 |---|---|---|
 | Ontology · TBox | The classes, properties, restrictions and annotations the project can hold | A new project tab |
 | Shapes · SHACL | The shapes the Shapes view can hold | The project's shapes, editable |
+| Shapes · SHACL, not editable | The shapes the Shapes view cannot hold: `sh:sparql`, shapes that share an anonymous shape and the like | A bound rule file, `<name>.unsupported-shacl.ttl` |
 | Instance data · ABox | Statements about individuals: their types, values and links, with the blank nodes only they use | A dataset of the project, `<name>.instances.ttl` |
-| Unassigned | Everything else, for example `owl:hasKey`, `owl:AllDifferent`, or a shape the Shapes view cannot hold | Nothing: not imported |
+| Unassigned | Everything else, for example `owl:hasKey` or `owl:AllDifferent` | Nothing: not imported |
 
 A subject typed with an RDF, RDFS, OWL or SHACL class (other than
 `owl:NamedIndividual`) is schema, so its statements are never instance data.
 
-When the file has instance data or unassigned statements, a preview lists the
+A shape with anything the Shapes view cannot hold goes to the rule file whole, so
+it is never split between the two. A property shape takes the link from its node
+shape and that shape's targets along, so the rule file runs on its own; the node
+shape's other property shapes stay editable. A node shape moves with all its
+property shapes if it uses an unsupported constraint such as `sh:sparql`. A closed
+node shape also moves if it needs a property path from a moved constraint.
+Named shapes that a moved shape refers to (`sh:node`) are repeated in the
+rule file without their targets, so their checks do not run twice. The rule file
+keeps the source file's prefixes, and **Validate** shows its results with them
+(`^bot:interfaceOf`). It is read-only, but unlike a rule file maintained
+elsewhere it is part of the project's shapes: **Shapes · SHACL**, **Ontology ·
+TBox + shapes** and **Combined · one file** export it with them, so the export
+holds every shape of the source file, and opening the export makes the same
+rule file again. Its row under **Rule files** says *exported with the shapes*.
+The rule file's text stays in the browser that imported it, not in the project
+JSON; in another browser, **Download** it here and **Bind file…** there, or the
+export says which rule file it left out. Repeated definitions of named shapes
+are written once.
+
+When the file has instance data, SHACL the Shapes view cannot hold, or
+unassigned statements, a preview lists the
 parts and their statement counts before anything opens. It names every
 unassigned statement and every statement the project holds but writes back
 differently, and warns of this possible export loss. Clear **Instance data ·
@@ -485,7 +560,7 @@ the Export menu, switches a project between the two and is saved with it
 ### Work with several ontologies
 
 Use **+** in the tab bar or **Open ▸ Open project…** to create another tab. In one project's **Imports**
-field, enter the other project's Ontology IRI. The Canvas uses the open
+field, enter the other project's Ontology IRI. Semantic Loom uses the open
 project's current terms for autocomplete and reference checks, including
 unsaved changes. **Export ▸ Ontology · TBox** still exports one ontology at a time.
 
@@ -503,7 +578,7 @@ the export. For tabs and draft recovery, see [Multiple projects](multi-project.m
 The generator takes an input and an output path:
 
 ```bash
-uv run python scripts/simple-ontology-generator.py INPUT OUTPUT [options]
+uv run python scripts/generator.py INPUT OUTPUT [options]
 ```
 
 | Input | Output | Action |
@@ -515,9 +590,9 @@ uv run python scripts/simple-ontology-generator.py INPUT OUTPUT [options]
 Examples:
 
 ```bash
-uv run python scripts/simple-ontology-generator.py data/example.xlsx /tmp/example.json
-uv run python scripts/simple-ontology-generator.py /tmp/example.json /tmp/example.ttl
-uv run python scripts/simple-ontology-generator.py /tmp/example.ttl /tmp/imported.json
+uv run python scripts/generator.py data/example.xlsx /tmp/example.json
+uv run python scripts/generator.py /tmp/example.json /tmp/example.ttl
+uv run python scripts/generator.py /tmp/example.ttl /tmp/imported.json
 ```
 
 `--force` replaces an existing output. `--import-map KEY=PATH` maps an imported
@@ -533,11 +608,11 @@ for catalog behavior and [Project format](json-format.md) for validation rules.
 
 `--validate-data FILE` checks an instance data file (`.ttl`, `.nt`, `.n3`,
 `.jsonld`, `.rdf`, `.owl` or `.xml`) against the input project's SHACL shapes,
-the same check as **Validate data…** in the Canvas. The input must be a JSON
+the same check as **Validate data…** in Semantic Loom. The input must be a JSON
 project or a workbook; the output is written first, as without the option:
 
 ```bash
-uv run python scripts/simple-ontology-generator.py data/example.xlsx /tmp/example.ttl --validate-data tests/fixtures/shacl-rooms.ttl
+uv run python scripts/generator.py data/example.xlsx /tmp/example.ttl --validate-data tests/fixtures/shacl-rooms.ttl
 ```
 
 ```text
@@ -557,7 +632,7 @@ By default the ontology is added to the data graph, so a target class also
 reaches instances of its sub-classes; `--data-only` checks the file alone.
 Up to 200 results are listed.
 
-JSON is the primary project format: the Canvas saves it, and new features are
+JSON is the primary project format: Semantic Loom saves it, and new features are
 added there first. An Excel workbook is an alternative for people who prefer to
 fill in a spreadsheet; it maps one-to-one onto the JSON format, and converting it
 to JSON loses nothing. `data/` holds the starting points, each as JSON and as a
@@ -617,7 +692,7 @@ uv run python scripts/build-skill.py --check
 
 ## Local server API
 
-Every `POST /api/*` request requires the `X-Ontology-Canvas: 1` header. The
+Every `POST /api/*` request requires the `X-Semantic-Loom: 1` header. The
 server is intended for local use.
 
 | Endpoint | Request | Result |
@@ -625,15 +700,169 @@ server is intended for local use.
 | `POST /api/ttl?part=all` | JSON project | Turtle and warnings in `X-Ontology-Warnings`; `part=ontology` leaves the shapes out, `part=shapes` writes only them |
 | `POST /api/combined` | JSON project, then a dataset's Turtle bytes; `X-Ontology-Project-Bytes` gives the project's length | One Turtle file with the ontology, its shapes and the dataset |
 | `POST /api/validate` | JSON project | Validation result and warnings |
-| `POST /api/import?format=ttl` | RDF text | Editable JSON `project`, `warnings`, statement `counts` per part (`ontology`, `shapes`, `instances`, `unassigned`, `loss`), the `instances` as Turtle, and the first 500 `unassigned` and `loss` statements |
+| `POST /api/import?format=ttl` | RDF text | Editable JSON `project`, `warnings`, statement `counts` per part (`ontology`, `shapes`, `rules`, `instances`, `unassigned`, `loss`), the `instances` as Turtle, the `rules` file of SHACL the shape sheets cannot hold as Turtle, and the first 500 `unassigned` and `loss` statements |
 | `POST /api/imports` | JSON project | Status and terms of mapped imports |
 | `POST /api/bundle` | A `projects` list of named JSON projects | ZIP of Turtle files and a relative-path catalog |
-| `POST /api/instance-data` | Turtle text | `triples`, `subjects` (each with its `statements` as predicate and value pairs; literals in N3 form, blank nodes as `_:bN`) and the file's declared `prefixes` |
+| `POST /api/instance-data` | Turtle text | `triples`, `subjects` (each with its `statements` as predicate and value pairs; literals in N3 form, blank nodes as `_:bN`) and the file's declared `prefixes`; for a file that also holds an ontology or shapes, `schema` with `header`, part `counts` and the `instances` and `shapes` as Turtle |
 | `POST /api/validate-shacl` | `{"project": …, "data": "<RDF text>", "format": "ttl", "includeOntology": true}` | `conforms`, `counts` by severity, and `results` (severity, focus node, path, value, message, constraint, and the shape's sheet and row) |
 
 The request and bundle limits are defined in
 [`scripts/gui-server.py`](../scripts/gui-server.py). For import resolution and
 catalog details, see [Local imports](imports.md).
+
+## Model command panel
+
+**Ask**, the button left of the canvas's zoom bar (bottom right of the
+Shapes view), opens the command panel over the canvas. A dot on it shows
+whether a model is ready, and a number how many actions a waiting proposal
+has. Set up a model with the model button in the panel's header (⚙, it
+names the model and opens **Connections**) and enter a command; or connect a model client on this computer (see below). The model
+reads the open projects, their datasets and rules at once. It changes
+nothing itself: it sends a *proposal*, a list of operations, which appears in
+the panel with each change, old → new, and the result of its check:
+
+- an operation that cannot run (an unknown name, a value that is no longer
+  what the client read) blocks the proposal;
+- new errors in **Problems**, and new or worse violations that its data
+  changes cause, block it, as with **Apply**;
+- results that its rule changes cause on bound data are listed for you to
+  accept.
+
+**Apply N actions** applies it: each action becomes one step of the history,
+so **Undo** takes it back like a manual edit. **Discard** drops it. When a
+project or its data change while a proposal waits, it is rebuilt from the
+current state and checked again before you can apply it, marked **Rebuilt**.
+
+One proposal can change several open projects, for example a class in an
+imported project and its subclass in the project that imports it. The panel
+groups the changes by project. Each project is checked against the others'
+proposed state, so a reference to a term the same proposal adds or changes in
+another project resolves. If any part cannot run or is blocked, nothing is
+applied; if applying one project fails, the projects already changed are taken
+back. You can apply it from any tab, and each project gets its own history
+steps. The changed projects are kept in the browser together: if the page
+stops while it keeps them, the next start finishes the job. A waiting proposal
+also survives a reload of the page: it is planned and checked again from the
+restored projects, and you confirm it again.
+The tools are listed in [`gui/tools.json`](../gui/tools.json). Besides
+reading items, a model can list instances by class (subclasses included) and
+by the properties they have or lack (**search**), and get an instance's
+neighbourhood up to two steps away in one call (**neighbors**).
+
+The panel shows one command at a time. While a proposal waits, what you
+type revises it in the same conversation; a new command starts a fresh one
+from the current workspace, and the local server keeps the conversation in
+memory only. A follow-up request adds its changes to a proposal you have not
+applied yet, and **Apply** applies them together, one undo step per action. When
+a check blocks the proposal, the model's correction replaces only the changes of
+the current request. Ask the model to drop or redo the pending changes to
+replace them all. A change the new proposal no longer has is struck through and
+marked **dropped**, an added one **new**, and a value changed again is marked **revised** and
+shows the change from the current value (20 → 26 after 20 → 24). Click a
+change, or focus it and press Enter, to select its item; the graph pans to it
+without changing the zoom. **Discard and start new** clears the panel; edits
+already applied stay in the history.
+
+The panel grows with the conversation up to 260 px, the same in TBox, ABox
+and Shapes, then scrolls, showing the latest turn; drag its top edge (or focus
+it and use the arrow keys) to make it taller, and double-click the edge for the
+standard height again. It stays above the canvas bars and any open validation
+report; when almost no room is left it keeps only its head and the input.
+**—** (or Escape inside the panel) minimizes it to the Ask button, which reads
+**Close** while the panel is open; opening it again brings back the command,
+the draft and the proposal. In the Shapes view, the Ask button has a strip of
+its own below the shapes, so it covers none of them.
+
+A validation report docked at the bottom of the ABox canvas or the Shapes view
+can be resized the same way: drag its top edge (at least 112 px), or
+double-click it for the default height. The height is kept in this browser.
+
+### Model settings
+
+The command panel uses the model settings saved by the local server in
+`~/.config/semantic-loom/models.json`
+(`%APPDATA%\semantic-loom\models.json` on Windows). Set `LOOM_CONFIG_DIR` to
+use another directory outside the repository. Settings from before the rename,
+in `~/.config/sog/` or `$SOG_CONFIG_DIR`, are still read: the first start
+copies the old directory to the new one. Supply your API key through an
+`api_key_env` name and the server's environment, or as an `api_key` in the
+settings file. Keep keys out of project files. The model endpoint receives
+your instructions and the tool results, which can include project and
+dataset content. The provider bills requests to your API account.
+
+- `GET /api/models` lists the entries and the active entry ID. It shows
+  `has_key` and an optional four-character `key_hint`.
+- `PUT /api/models` adds or updates an `entry` by `id`, or removes one by ID
+  with `{"delete": "entry-id"}`. Include `"active": "entry-id"` to select an
+  entry or `"active": null` to clear the selection. A new entry needs an
+  `id`, `label`, `protocol`, `base_url`, and `model`. Omit the credential
+  fields in an update to keep the current credential. Set one to `null` to clear it.
+- `POST /api/models/test` makes one tool-calling request without project data.
+  Send `{}` to test the active entry or `{"id": "entry-id"}` to test a specific
+  entry. Errors include a stable `code` and a user-facing `error` message.
+
+Use `openai-chat` with an OpenAI-compatible API base URL such as
+`https://api.openai.com/v1`. Use `anthropic-messages` with
+`https://api.anthropic.com`. Choose a model that supports function calling. An `openai-chat` entry may set
+`reasoning_effort` (**Reasoning effort** in Connections): some gateways refuse
+tools together with a model's default reasoning and accept them with `none`,
+while other models refuse `none`; leave it at the provider default unless the
+error names `reasoning_effort`.
+Model API writes require `X-Semantic-Loom: 1`. If a request includes an
+`Origin` header, it must match the local server origin.
+
+### External model clients
+
+A client's `propose` after the pending proposal is ready adds its operations
+to it. While the proposal is being checked or is blocked, a `propose` replaces
+only the operations added since it was last ready. `replace: true` withdraws all
+pending changes. `session` and `proposal` show the combined actions.
+
+In **Connections**, choose **Make token**, then copy the token before closing
+the dialog. Semantic Loom shows it only when it is made and saves only its hash in
+`mcp-client.json` in the settings directory (`$LOOM_CONFIG_DIR` or
+`~/.config/semantic-loom/` on Linux). Use the loopback MCP URL that Connections shows,
+with your server's port in place of `8765` if it differs.
+
+For Codex CLI, set and export `LOOM_MCP_TOKEN` to the copied token in the
+environment that starts Codex. Run this command once to add the server.
+
+```bash
+codex mcp add loom --url http://127.0.0.1:8765/mcp --bearer-token-env-var LOOM_MCP_TOKEN
+```
+
+For Claude Code, replace `<token>` with the copied token in this command.
+
+```bash
+claude mcp add --transport http loom http://127.0.0.1:8765/mcp --header "Authorization: Bearer <token>"
+```
+
+Choose **Connect this page** to let the client read open projects and propose
+changes in that browser tab. The route survives a reload. Connecting another
+tab moves the route there, and the previous tab shows that it lost the
+connection. **Turn off** pauses access until you connect a tab again with the
+same token. After restarting the server, choose **Connect this page**
+again. **New token** immediately revokes the old token and shows the
+replacement for updating your client. Deleting `mcp-client.json` revokes the
+token and clears the route. Changes still need your approval in the page.
+
+A client registered before the rename as `sog` keeps working with its token;
+to use the new name, remove it (`codex mcp remove sog`,
+`claude mcp remove sog`) and add it again as above.
+
+## Not supported yet
+
+What this release does not do, and what is planned:
+
+| Area | Not supported yet | Today | Planned |
+|---|---|---|---|
+| SHACL editing | SHACL-SPARQL, SHACL-AF rules | Rule files only | Not planned in the Shapes view |
+| Open instance data | Merging a file's ontology into the open project | Add its instances (and its shapes as a rule file), or open it as a new project | Not planned |
+| Provenance | Each changed statement in the PROV-O export | Exported versions and actions | #33 |
+| Large datasets | **All** above 500 nodes; fast inspectors for hub nodes | Neighbourhood views and paging | #40, #41 |
+| Models | ChatGPT or Claude subscription inside the page; an external client applying its own proposal | A model API with your key; Codex or Claude Code over MCP from your terminal, applied in the page | #48 for not opening the panel |
+
+The epic for SHACL coverage is #49.
 
 ## Tests and troubleshooting
 
@@ -648,10 +877,10 @@ npx playwright install chromium
 
 The browser tests skip when those tools are absent locally. CI runs them in a
 Playwright image. If an **Export** item says it needs a server,
-open the Canvas at `http://127.0.0.1:8765` after starting
+open Semantic Loom at `http://127.0.0.1:8765` after starting
 `scripts/gui-server.py`, rather than opening `gui/index.html` as a file. If an
 import says it is unmapped, start the server with `--import-map` or `--catalog`
 for that ontology IRI. If **Validate data…** reports that pySHACL is not
-installed, run `uv sync` and restart the server. If an imported TTL works in the Canvas but not in
+installed, run `uv sync` and restart the server. If an imported TTL works in Semantic Loom but not in
 Protégé, check that the `owl:imports` IRI exactly matches the catalog entry,
 and keep the catalog next to the extracted Turtle files.

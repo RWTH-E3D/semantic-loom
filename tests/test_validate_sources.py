@@ -26,7 +26,7 @@ def _module(name: str, filename: str):
     return module
 
 
-gen = _module("generator_validate_tests", "simple-ontology-generator.py")
+gen = _module("generator_validate_tests", "generator.py")
 server_module = _module("gui_server_validate_tests", "gui-server.py")
 
 PREFIXES = f"""@prefix sh: <http://www.w3.org/ns/shacl#> .
@@ -40,7 +40,7 @@ INVERSE_RULES = PREFIXES + """
 ex:RoomShape a sh:NodeShape ; sh:targetClass ex:Room ;
     sh:property [ sh:path [ sh:inversePath ex:hasRoom ] ; sh:minCount 1 ] .
 """
-EMPTY_PROJECT = {"format": "simple-ontology/1",
+EMPTY_PROJECT = {"format": "semantic-loom/1",
                  "metadata": {"ontoIRI": "https://example.org/onto", "defaultPrefix": "ex",
                               "prefixes": [f"ex={EX}"]}}
 
@@ -209,7 +209,7 @@ def running_server():
 
 def post(base: str, body: dict) -> tuple[int, dict]:
     request = Request(base + "/api/validate-rules", data=json.dumps(body).encode(),
-                      headers={"Content-Type": "application/json", "X-Ontology-Canvas": "1"}, method="POST")
+                      headers={"Content-Type": "application/json", "X-Semantic-Loom": "1"}, method="POST")
     try:
         with urlopen(request) as response:
             return response.status, json.loads(response.read())

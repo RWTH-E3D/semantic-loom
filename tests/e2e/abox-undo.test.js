@@ -42,6 +42,9 @@ async function pick(page, item, file) {
     const shot = async (name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, name) }); };
     await pick(page, /^Open instance data/, DATA);
     await page.locator(".instance-subject").first().waitFor();
+    // No instance-data action yet: History is disabled and says why.
+    assert.equal(await page.locator("#history-btn").isDisabled(), true);
+    assert.match(await page.locator("#history-btn").getAttribute("title"), /ontology and shape edits use Undo and Redo/);
     await pick(page, /^Bind SHACL rules/, RULES);
     await page.locator(".toast", { hasText: "Bound room-rules.ttl" }).waitFor();
 
@@ -50,13 +53,13 @@ async function pick(page, item, file) {
     const subject = (local) => page.locator(`.instance-subject[aria-label="${EX}${local}"]`);
     const select = async (local) => { await subject(local).click(); await inspector.locator(".editor").waitFor(); };
     const label = () => inspector.getByLabel("Value of rdfs:label", { exact: true }).inputValue();
-    const revision = () => page.evaluate(() => window.__ontologyCanvas.instances().datasets[0].revision);
+    const revision = () => page.evaluate(() => window.__semanticLoom.instances().datasets[0].revision);
     const history = page.getByRole("dialog", { name: "Undo history" });
     const row = (dialog, text) => dialog.locator(".history-row", { hasText: text });
     // Apply, accepting the earlier results the check shows once.
     const applyChecked = async () => {
       const before = await revision();
-      const applied = () => page.waitForFunction((r) => window.__ontologyCanvas.instances().datasets[0].revision > r, before);
+      const applied = () => page.waitForFunction((r) => window.__semanticLoom.instances().datasets[0].revision > r, before);
       await apply.click();
       const confirm = inspector.locator(".gate.confirm");
       await Promise.race([confirm.waitFor(), applied()]);

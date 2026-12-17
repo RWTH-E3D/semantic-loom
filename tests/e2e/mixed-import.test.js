@@ -22,7 +22,7 @@ if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(process.env.BASE_URL);
     const shot = async (name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, name) }); };
-    const project = () => page.evaluate(() => window.__ontologyCanvas.project);
+    const project = () => page.evaluate(() => window.__semanticLoom.project);
 
     async function exportItem(name, file) {
       const download = page.waitForEvent("download");
