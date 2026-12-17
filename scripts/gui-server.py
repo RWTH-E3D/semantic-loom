@@ -52,6 +52,7 @@ def _load_sibling(name: str):
     return sys.modules[name]
 
 
+loom_backup = _load_sibling("loom_backup")
 mcp_bridge = _load_sibling("mcp_bridge")
 model_api = _load_sibling("model_api")
 model_chat = _load_sibling("model_chat")
@@ -607,7 +608,7 @@ class Handler(SimpleHTTPRequestHandler):
         endpoint = urlsplit(self.path)
         if endpoint.path not in ("/api/ttl", "/api/validate", "/api/import", "/api/imports", "/api/bundle",
                                  "/api/validate-shacl", "/api/validate-rules", "/api/instance-data", "/api/reason",
-                                 "/api/combined"):
+                                 "/api/combined", "/api/backup", "/api/restore"):
             self.send_error(404)
             return
         if self.headers.get("X-Semantic-Loom") != "1":
@@ -620,11 +621,25 @@ class Handler(SimpleHTTPRequestHandler):
         except ValueError:
             self._send_json(400, {"error": "Content-Length is required and must be valid"})
             return
-        if endpoint.path not in ("/api/reason", "/api/combined") and length > MAX_BODY:
+        if endpoint.path in ("/api/backup", "/api/restore"):
+            if length > loom_backup.LIMIT:
+                self._send_json(413, {"error": "Backup exceeds 100 MiB"})
+                return
+        elif endpoint.path not in ("/api/reason", "/api/combined") and length > MAX_BODY:
             self._send_json(413, {"error": "Request body exceeds 10 MB"})
             return
         try:
-            if endpoint.path == "/api/instance-data":
+            if endpoint.path == "/api/backup":
+                data = loom_backup.build(json.loads(self.rfile.read(length)), parse_instance_turtle)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Disposition", 'attachment; filename="backup.loom.zip"')
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            elif endpoint.path == "/api/restore":
+                self._send_json(200, loom_backup.restore(self.rfile.read(length), inspect_instance_turtle))
+            elif endpoint.path == "/api/instance-data":
                 self._send_json(200, inspect_instance_turtle(self.rfile.read(length)))
             elif endpoint.path == "/api/reason":
                 Handler._do_reason(self, length)
@@ -689,6 +704,8 @@ class Handler(SimpleHTTPRequestHandler):
                     self.send_header("Content-Length", str(len(data)))
                     self.end_headers()
                     self.wfile.write(data)
+        except loom_backup.TooLarge as error:
+            self._send_json(413, {"error": str(error)})
         except (ValueError, UnicodeDecodeError) as error:
             self._send_json(400, {"error": str(error)})
 

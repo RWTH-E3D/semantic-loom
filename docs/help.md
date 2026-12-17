@@ -539,6 +539,29 @@ unassigned statements as import notes. Instance literals keep their exact
 spelling (`007`, `"1"^^xsd:boolean`, `20.00`), datatype and language. An
 ontology file without instance data opens at once, as before.
 
+### Portable project backups
+
+To move a project to another machine, choose **Export ▸ Backup · .loom.zip**.
+The archive contains the editable project JSON (including layout, ontology
+and shapes), the current Turtle of each dataset, the active dataset index,
+dataset names and prefixes, and the text of every bound rule file. Imported
+ontologies referenced by IRI remain references. Back up those projects separately.
+
+1. Apply or discard pending proposals, finish new instances and apply or
+   discard instance edits. Rebind any missing rule files under **Shapes**.
+2. Download the backup. Keep it private if it contains sensitive instance data.
+3. Choose **Open ▸ Restore backup…** and select that file. Loom checks the
+   archive and opens a copy in a new tab. Your existing tabs stay open.
+4. Check the dataset list in **ABox** and run **Validate** for a fresh report.
+
+The copy starts with a new editing history. It preserves current statements
+including edits since import. The original source files, past versions,
+undo and redo stacks, validation reports, client tokens and model settings
+are outside the archive. For a record of past edits, also export **Provenance**.
+The local server limits the request and expanded archive to 100 MiB each
+and permits up to 4,096 entries including the manifest and project.
+Checksums detect damaged contents. Restore only backups from trusted sources.
+
 ### Separate and combined exports
 
 A new project, and one imported from RDF, exports each part to its own file:
@@ -702,6 +725,8 @@ server is intended for local use.
 | `POST /api/validate` | JSON project | Validation result and warnings |
 | `POST /api/import?format=ttl` | RDF text | Editable JSON `project`, `warnings`, statement `counts` per part (`ontology`, `shapes`, `rules`, `instances`, `unassigned`, `loss`), the `instances` as Turtle, the `rules` file of SHACL the shape sheets cannot hold as Turtle, and the first 500 `unassigned` and `loss` statements |
 | `POST /api/imports` | JSON project | Status and terms of mapped imports |
+| `POST /api/backup` | Project, dataset snapshots, selection and bound rule texts as JSON | Portable `.loom.zip` archive |
+| `POST /api/restore` | Portable backup ZIP | Checked project, rules and datasets with their instance indexes |
 | `POST /api/bundle` | A `projects` list of named JSON projects | ZIP of Turtle files and a relative-path catalog |
 | `POST /api/instance-data` | Turtle text | `triples`, `subjects` (each with its `statements` as predicate and value pairs; literals in N3 form, blank nodes as `_:bN`) and the file's declared `prefixes`; for a file that also holds an ontology or shapes, `schema` with `header`, part `counts` and the `instances` and `shapes` as Turtle |
 | `POST /api/validate-shacl` | `{"project": …, "data": "<RDF text>", "format": "ttl", "includeOntology": true}` | `conforms`, `counts` by severity, and `results` (severity, focus node, path, value, message, constraint, and the shape's sheet and row) |
@@ -748,6 +773,31 @@ The tools are listed in [`gui/tools.json`](../gui/tools.json). Besides
 reading items, a model can list instances by class (subclasses included) and
 by the properties they have or lack (**search**), and get an instance's
 neighbourhood up to two steps away in one call (**neighbors**).
+
+From a project without data, ask the model to create a dataset and add
+instances in one proposal. For example, “Create people.ttl with two FOAF
+people who know each other.” The model can use `create_dataset` and refer
+to the new dataset by name in subsequent operations. The preview checks
+the proposed data against the proposed shapes. **Apply** adds the dataset
+to ABox. Undo the edits before undoing dataset creation.
+
+A client can also supply [inline Turtle](specs/mcp-rdf-sources.md) through
+`import_dataset`. One call accepts one ABox document up to 64 KiB, with
+at most 500 operations after expansion. Use named nodes and absolute IRIs
+or an explicit absolute base. For larger files, use **Open ▸ Open instance data**.
+
+Ask the client to run `validate` to check a dataset without editing it
+or replacing the report in the browser. Results are paged. Each page runs
+a fresh check, so compare revisions and check `outOfDate` before combining pages.
+
+For an explicit save request, `save_project` keeps the active project and
+datasets in this browser. To request a file, use `export_project` with
+`format` set to `json`, `ontology`, `shapes`, `abox`, `combined`, `bundle` or
+`backup`. The ABox export uses the active dataset. A bundle covers all
+non-empty ontology tabs and requires at least two. A backup covers one
+project and all its datasets. These tools accept no file path. A
+`download_requested` result means the browser received the download request.
+Check the browser's downloads for completion.
 
 The panel shows one command at a time. While a proposal waits, what you
 type revises it in the same conversation; a new command starts a fresh one

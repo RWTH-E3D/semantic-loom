@@ -135,6 +135,9 @@ replaces it, and the old one stops working at once. See the
 **Save** (Ctrl+S) keeps projects and instance data in the browser, so nothing
 is lost on reload. Files come from **Export**:
 
+- **Backup · .loom.zip**: the editable project, every dataset and bound rule
+  file. Use **Open ▸ Restore backup…** in another browser to open a copy.
+  See [portable backups](docs/help.md#portable-project-backups) for limits.
 - **Project · JSON**: the editable project.
 - **Ontology · TBox** and **Shapes · SHACL**: Turtle files.
 - **Combined · one file**: ontology, shapes and the active dataset.

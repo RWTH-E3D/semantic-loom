@@ -809,3 +809,20 @@ def test_cross_tab(tmp_path):
         server.server_close()
         thread.join()
     assert run.returncode == 0, run.stdout + run.stderr
+
+
+@pytest.mark.skipif(bool(_SKIP), reason=_SKIP)
+def test_project_backup(tmp_path):
+    """Issue #63: restore the current data and bound rules in another browser profile."""
+    assert not _LAUNCH_ERROR, _LAUNCH_ERROR
+    server = _module("gui_server_project_backup", "gui-server.py").create_server(0, {})
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        env = {**os.environ, "BASE_URL": f"http://127.0.0.1:{server.server_port}/", "OUT_DIR": str(tmp_path)}
+        run = subprocess.run([NODE, "project-backup.test.js"], cwd=E2E, env=env, capture_output=True, text=True, timeout=90)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+    assert run.returncode == 0, run.stdout + run.stderr

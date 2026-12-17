@@ -11,3 +11,5 @@ screenshots.
   the editor.
 - [Several projects in the editor](multi-project.md): tabs, draft recovery,
   open projects used as imports, and local bundle export.
+- [MCP dataset source design](specs/mcp-rdf-sources.md) covers client-side
+  file and URL reads for proposed Turtle imports.

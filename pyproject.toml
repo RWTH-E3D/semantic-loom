@@ -1,6 +1,6 @@
 [project]
 name = "semantic-loom"
-version = "0.4.0"
+version = "0.4.1"
 description = "Semantic Loom: a visual editor for OWL ontologies, SHACL shapes and instance data, with model-assisted editing, and an agent skill"
 authors = [
     {name = "Minsheng Xu", email = "xu@e3d.rwth-aachen.de"}

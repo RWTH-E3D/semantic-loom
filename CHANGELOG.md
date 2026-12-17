@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.4.1
+
+- Create an ABox dataset, add instances and define shapes in a single
+  reviewed proposal. Import inline Turtle into a new or existing dataset.
+- Run SHACL validation on demand through MCP and page through the results.
+  Reports flag changes made while validation was running.
+- Save the active project in the browser or request downloads through MCP.
+  Export project JSON, ontology, shapes, instance data, combined Turtle,
+  an ontology bundle or a portable backup.
+- Move a project between browsers with **Export ▸ Backup · .loom.zip** and
+  **Open ▸ Restore backup…**. The archive includes every current dataset
+  and bound rule file. Restore opens a separate copy with a new edit history.
+
 ## v0.4.0
 
 Completes the ABox and model-assisted editing release (epic #19) and most

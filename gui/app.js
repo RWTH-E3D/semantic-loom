@@ -1324,14 +1324,34 @@ function mutate(fn, opts) { const before = snapshot(); fn(); afterChange(before,
 function undo() { stepGuarded(true); }
 function redo() { stepGuarded(false); }
 function stepHistory(from, to, backwards) {
-  const entry = from.pop();
+  const entry = from.at(-1);
   if (!entry) return;
+  if (entry.kind === "dataset") {
+    const ds = entry.dataset;
+    if (backwards) {
+      if (ds.triples || ds.drafts.size) return toast("Clear the dataset's statements and drafts before undoing its creation.");
+      const index = datasets.indexOf(ds);
+      if (index < 0) return;
+      datasets.splice(index, 1);
+      ds._storedIn = null;  // Redo must write a full record after removal from browser storage.
+      if (datasetIndex >= datasets.length || index < datasetIndex) datasetIndex--;
+    } else {
+      if (datasets.some((d) => d.name === ds.name)) return toast("A dataset with this name is already open.");
+      datasets.push(ds);
+      if (datasetIndex < 0) datasetIndex = datasets.length - 1;
+    }
+    to.push(from.pop());
+    scheduleAboxSave();
+    render();
+    return;
+  }
+  from.pop();
   const before = snapshot();
   to.push({ kind: "tbox", before });
   P = JSON.parse(entry.before);
   fixSelection(); setDirty(true); tboxImpact(before); render();
 }
-function historyLabel(entry) { return entry.kind === "abox" ? entry.label : "ontology edit"; }
+function historyLabel(entry) { return entry.label || "ontology edit"; }
 function fixSelection() {
   if (!sel) return;
   if (sel.kind === "rs") { if (!P.restrictions[sel.r]) sel = null; return; }
@@ -5149,10 +5169,10 @@ function stem(name) { return name.replace(/\.[^./\\]+$/, "") || name; }
  * Open a project in a new tab (or in place of an empty, unchanged "Untitled"
  * tab). restored: a draft {docId, ...} to continue, which stays unsaved.
  */
-function openDoc(raw, name, handle, restored) {
+function openDoc(raw, name, handle, restored, { keepBlank = false } = {}) {
   normalize(raw);  // throws before any tab changes when the project is invalid
   if (active >= 0) leaveDoc();
-  if (active >= 0 && isBlankDoc(docs[active])) docs[active] = {};  // a new object: work pending for the blank tab is dropped
+  if (!keepBlank && active >= 0 && isBlankDoc(docs[active])) docs[active] = {};  // a new object: work pending for the blank tab is dropped
   else { docs.push({}); active = docs.length - 1; }
   docId = null;  // loading gives a new id and must not remove another project's draft
   loadProject(raw, name, handle);
@@ -5531,18 +5551,21 @@ const namespaceInUse = (ds, ns) => ds.order.some((id) => id.startsWith(ns));
  * to a TBox. It declares the project's prefixes and its own instance
  * namespace, and exports only the prefixes it uses.
  */
-function newDataset() {
+function emptyDataset(name, instNs = instanceNamespaceFor()) {
   const all = Object.entries(knownPrefixes());
-  const instNs = instanceNamespaceFor();
   const instPrefix = instancePrefixName(knownPrefixes(), instNs);
   // The project's prefixes, the instance namespace, then owl: and xsd:.
   const own = Object.fromEntries([...all.filter(([k]) => !(k in BUILTIN_PREFIXES) && k !== instPrefix), [instPrefix, instNs],
     ...all.filter(([k]) => k === "owl" || k === "xsd")]);
+  const ds = indexDataset({ triples: 0, subjects: [], prefixes: own }, null);
+  Object.assign(ds, { name, created: true, defaultPrefix: instPrefix });
+  return ds;
+}
+function newDataset() {
   const base = stem(docLabel(captureDoc())).replace(/[^\w.-]+/g, "-") || "instances";
   let name = `${base}-abox.ttl`;
   for (let i = 2; datasets.some((d) => d.name === name); i++) name = `${base}-abox-${i}.ttl`;
-  const ds = indexDataset({ triples: 0, subjects: [], prefixes: own }, null);
-  Object.assign(ds, { name, created: true, defaultPrefix: instPrefix });
+  const ds = emptyDataset(name);
   datasets.push(ds);
   datasetIndex = datasets.length - 1;
   mainView = "instances";
@@ -6511,6 +6534,7 @@ function exportInstanceTtl() {
   renderSaveStatus();
   renderDatasetList();
   toast(`Exported ${name}`);
+  return { name };
 }
 
 // ---- change log and provenance (#33)
@@ -6527,7 +6551,7 @@ function exportInstanceTtl() {
 // Statement-level changes are logged but not written yet (#33, layer 2).
 
 const APP_NAME = "Semantic Loom";
-const APP_VERSION = "0.4.0";  // kept equal to pyproject.toml by tests
+const APP_VERSION = "0.4.1";  // kept equal to pyproject.toml by tests
 const nowIso = () => new Date().toISOString();
 
 function logAction(ds, type, label, ops) {
@@ -7192,7 +7216,7 @@ function openHistoryDialog(backwards = true, preselect = [], result = null) {
   function draw() {
     const entries = [...stack()].reverse();
     list.replaceChildren(...(entries.length ? entries.map((e, i) => {
-      const abox = e.kind === "abox";
+      const abox = e.kind === "abox" && datasets.some((d) => d.id === e.dsId);
       const box = h("input", { type: "checkbox", checked: chosen.has(e), disabled: !abox,
         onchange: () => { if (box.checked) chosen.add(e); else chosen.delete(e); outcome = null; draw(); } });
       return h("label", { class: `history-row${abox ? "" : " fixed"}${chosen.has(e) ? " chosen" : ""}` }, box,
@@ -7855,6 +7879,10 @@ function zoomInstances(z, sx, sy) {
  * come only from Export.
  */
 async function keepInBrowser() {
+  if (datasetsRestoring.has(docId)) {
+    toast("Wait for this project's datasets to finish loading before saving.", true);
+    return false;
+  }
   if (document.activeElement && inspector.contains(document.activeElement)) document.activeElement.blur();  // commits the field
   clearTimeout(draftTimer); draftTimer = null;
   clearTimeout(aboxTimer); aboxTimer = null;
@@ -7869,6 +7897,7 @@ async function keepInBrowser() {
     toast("Could not keep the project in the browser (storage is full or unavailable). Use Export ▸ Project · JSON to keep a file.", true);
   } else if (here && edits !== before) unsaved = true;  // changed while the datasets were written
   renderSaveStatus();
+  return ok;
 }
 
 /** Export ▸ Project · JSON: write the project file in place, or choose one (saveAs), or download it. */
@@ -7995,14 +8024,73 @@ async function exportTtl(part = ontologyPart()) {
     const done = `${TURTLE_PARTS[part].done}${part === "combined" ? (ds ? `: ontology, shapes and ${ds.name}` : ": ontology and shapes; no dataset is bound") : ""}`;
     if (kept.missing.length) {
       toast(`${done}, without the SHACL of ${kept.missing.join(", ")}: this browser does not have the rule file. Click Bind file… under Rule files in the Shapes view.`, true);
-      return;
+      return { name, warnings, missingRules: kept.missing };
     }
     toast(warnings.length
       ? `${done} with ${warnings.length} OWL 2 DL warning${warnings.length > 1 ? "s" : ""}:\n${warnings.slice(0, 3).map((w) => "• " + w).join("\n")}`
       : `${done}.`);
+    return { name, warnings };
   } catch (e) {
     toast(`Could not reach the generator server (${e.message}). Start it with: uv run python scripts/gui-server.py`, true);
   }
+}
+
+async function backupRequest(endpoint, type, body) {
+  if (location.protocol === "file:") throw new Error("Backups need the local server. Start it with uv run python scripts/gui-server.py.");
+  const res = await fetch(`api/${endpoint}`, { method: "POST", headers: { "Content-Type": type, ...API_HEADERS }, body });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || `HTTP ${res.status}`);
+  }
+  return res;
+}
+
+/** Snapshot committed graph data without marking any project or dataset as exported. */
+async function exportBackup() {
+  if (inspector.contains(document.activeElement)) document.activeElement.blur();
+  if (datasetsRestoring.has(docId)) throw new Error("Wait for this project's datasets to finish loading.");
+  if (proposal && ["checking", "ready", "blocked"].includes(proposal.phase) &&
+      proposal.plan.parts.some((part) => part.doc === docId))
+    throw new Error("Apply or discard the pending proposal first.");
+  for (const ds of datasets) {
+    if (draftSummary(ds).pending || ds.newInstance) throw new Error(`Apply or discard pending edits in ${ds.name} first.`);
+  }
+  const rules = boundRules().map(({ id, name }) => {
+    if (!ruleTexts.has(id)) throw new Error(`Missing rule file: ${name}. Bind it again first.`);
+    return { id, text: ruleTexts.get(id) };
+  });
+  const name = fileName || `${P.metadata.defaultPrefix || "ontology"}.json`;
+  const body = JSON.stringify({ project: serialize(), name, active: datasetIndex, rules,
+    datasets: datasets.map((ds) => ({ name: ds.name, defaultPrefix: ds.defaultPrefix ?? null,
+      prefixes: ds.prefixes, created: Boolean(ds.created), turtle: datasetTurtle(ds) })) });
+  const res = await backupRequest("backup", "application/json", body);
+  const filename = `${stem(name)}.loom.zip`;
+  download(await res.blob(), filename, "application/zip");
+  return filename;
+}
+
+async function restoreBackup(file) {
+  const res = await backupRequest("restore", "application/zip", file);
+  const backup = await res.json();
+  // Build every index before touching the current tab. The restored graph starts
+  // a new editing history, with the archived Turtle as its initial content.
+  const list = backup.datasets.map(({ name, defaultPrefix, prefixes, created, turtle, data }) => {
+    const ds = indexDataset(data, new File([turtle], name, { type: "text/turtle" }));
+    ds.view.focus = ds.view.selected = ds.order[0] || null;
+    return Object.assign(ds, { defaultPrefix, prefixes, created });
+  });
+  openDoc(backup.project, backup.name, null, null, { keepBlank: true });
+  datasets = list;
+  datasetIndex = backup.active;
+  ruleTexts = new Map(backup.rules.map(({ id, text }) => [id, text]));
+  // The archived name is a suggested export name. Closing this new copy
+  // removes its browser draft, so keep the same close guard as an import.
+  dirty = unsaved = true;
+  savedLabel = `Restored ${file.name}`;
+  render();
+  const kept = writeDraft();
+  const stored = await Promise.all([writeAbox(), ...backup.rules.map(({ id, text }) => putRuleText(docId, id, text))]);
+  if (kept && stored.every(Boolean)) toast(`Restored ${file.name} in a new tab.`);
 }
 
 /** Export all non-empty open projects and their local import catalog as one ZIP. */
@@ -8012,12 +8100,12 @@ async function exportBundle() {
     return;
   }
   if (document.activeElement && inspector.contains(document.activeElement)) document.activeElement.blur();
-  const projects = docs.map((_, i) => docAt(i)).filter((doc) => !isBlankDoc(doc))
-    .map((doc) => {
-      const kept = keptShacl(doc.P, doc.ruleTexts || new Map());
-      return { name: doc.fileName || `${doc.P.metadata.defaultPrefix || "ontology"}.json`,
-        project: { ...serialize(doc.P), ...(kept.texts.length ? { kept_shacl: kept.texts } : {}) } };
-    });
+  const included = docs.map((_, i) => docAt(i)).filter((doc) => !isBlankDoc(doc));
+  const projects = included.map((doc) => {
+    const kept = keptShacl(doc.P, doc.ruleTexts || new Map());
+    return { name: doc.fileName || `${doc.P.metadata.defaultPrefix || "ontology"}.json`,
+      project: { ...serialize(doc.P), ...(kept.texts.length ? { kept_shacl: kept.texts } : {}) } };
+  });
   if (projects.length < 2) {
     toast("Open at least two non-empty ontology tabs to export a bundle.", true);
     return;
@@ -8038,6 +8126,7 @@ async function exportBundle() {
     try { warnings = JSON.parse(res.headers.get("X-Ontology-Warnings") || "[]"); } catch { /* header missing */ }
     toast(warnings.length ? `Exported ${projects.length} ontologies with ${warnings.length} warning${warnings.length === 1 ? "" : "s"}:\n${warnings.slice(0, 3).join("\n")}`
       : `Exported ${projects.length} ontologies and their local import catalog.`);
+    return { name: "ontology-bundle.zip", warnings, projects: included.map((d) => d.docId) };
   } catch (e) {
     toast(`Could not export ontology bundle: ${e.message}`, true);
   }
@@ -8129,6 +8218,15 @@ for (const [btn, menu] of [["open-menu-btn", "open-menu"], ["export-menu-btn", "
 document.addEventListener("pointerdown", (ev) => { if (!ev.target.closest(".menu-wrap")) closeMenus(); });
 const menuAction = (fn) => (ev) => { closeMenus(); fn(ev); };
 $("open-btn").onclick = menuAction(openFile);
+$("backup-btn").onclick = menuAction(() => exportBackup()
+  .then((name) => toast(`Downloaded ${name}.`))
+  .catch((e) => toast(`Could not export backup: ${e.message}`, true)));
+$("restore-btn").onclick = menuAction(() => $("restore-file-input").click());
+$("restore-file-input").onchange = (ev) => {
+  const file = ev.target.files[0];
+  ev.target.value = "";
+  if (file) restoreBackup(file).catch((e) => toast(`Could not restore backup: ${e.message}`, true));
+};
 $("open-instance-btn").onclick = menuAction(() => $("instance-file-input").click());
 $("project-json-btn").onclick = menuAction((ev) => exportProject(ev.shiftKey));
 $("ttl-btn").onclick = menuAction(() => exportTtl());
@@ -8690,6 +8788,29 @@ function toolRules({ project }) {
   }));
 }
 const resultBrief = (x) => ({ severity: x.severity, focus: x.focusNode, path: x.path || undefined, message: x.message || x.constraint, ...(x.worse ? { was: x.worse } : {}) });
+/** Validate a snapshot without changing the selected tab, dataset or GUI reports. */
+async function toolValidate({ project, dataset, page = 0 }) {
+  if (!Number.isSafeInteger(page) || page < 0) throw new ToolError("page must be a non-negative integer.");
+  // inDoc restores the active tab synchronously. Capture all inputs before awaiting the server.
+  const snapshot = inDoc(tabOf(project), () => {
+    const ds = datasetOf(datasets, dataset);
+    if (!hasRules()) throw new ToolError("There are no rules to validate with: add a shape or bind a rule file.");
+    return { project: docId, projectRevision: projectRevision(), dataset: ds.id, revision: ds.revision,
+      key: datasetValidationKey(ds), body: validateBody(ds, datasetTriples(ds), P) };
+  });
+  const { key, body, ...target } = snapshot;
+  let report;
+  try { report = await validateCandidate(body); }
+  catch (e) { throw new ToolError(`Validation failed: ${e.message}`); }
+  const tab = tabOfDoc(target.project);
+  const outOfDate = tab < 0 || report.includeOntology !== includeOntology || inDoc(tab, () =>
+    datasetValidationKey(datasets.find((d) => d.id === target.dataset)) !== key);
+  const { complete, conforms, counts, total, results, sources } = report;
+  return { ...target, outOfDate, includeOntology: report.includeOntology, complete, conforms, counts, total, page,
+    results: results.slice(page * PAGE, (page + 1) * PAGE).map((x) =>
+      ({ ...resultBrief(x), source: x.source, focusId: x.focusId, constraint: x.constraint })),
+    ...(!complete && { failedSources: sources.filter((s) => s.status !== "ok").slice(0, PAGE) }) };
+}
 function toolProblems({ project, page = 0 }) {
   if (tabOf(project) !== active) throw new ToolError("Problems are read for the active project: ask the user to switch, or use select when they asked for it.");
   const list = [...lint(), ...alignmentProblems()].map((p) => ({ severity: p.sev, message: p.msg }));
@@ -8807,7 +8928,7 @@ function execTboxOp(r, out = {}) {
  * without), and each tab's ops are planned on a copy of that tab. One plan
  * across tabs: errors, actions and lines carry the tab's project id.
  */
-function planProposal(ops) {
+function planProposal(ops, previous) {
   const byTab = new Map(), errors = [];
   ops.forEach((x, i) => {
     let tab;
@@ -8816,8 +8937,9 @@ function planProposal(ops) {
     byTab.get(tab).push(i);
   });
   const parts = [...byTab].map(([tab, idx]) => {
-    const plan = inDoc(tab, () => planTab(idx.map((i) => ops[i])));
     const doc = docAt(tab).docId;
+    const reserved = previous?.plan.parts.find((part) => part.doc === doc)?.plan.created || [];
+    const plan = inDoc(tab, () => planTab(idx.map((i) => ops[i]), reserved));
     for (const e of plan.errors) if (e.op >= 0) e.op = idx[e.op];
     for (const a of plan.actions) a.doc = doc;
     for (const l of plan.lines) l.doc = doc;
@@ -8826,24 +8948,30 @@ function planProposal(ops) {
   const all = (k) => parts.flatMap((x) => x.plan[k]);
   return { parts, errors: [...errors, ...all("errors")].sort((a, b) => a.op - b.op), actions: all("actions"), lines: all("lines") };
 }
+function checkNamespaceIri(iri) {
+  if (typeof iri !== "string" || !/^[a-z][\w+.-]*:\S*[#/:]$/i.test(iri) || /[<>"{}|^`\\\s]/.test(iri)) throw new ToolError(`"${iri}" is not a namespace IRI ending in /, # or :.`);
+}
 /** Plan one tab's ops on a copy of the current project and its datasets. */
-function planTab(ops) {
+function planTab(ops, reserved) {
   const plan = { errors: [], actions: [], namespaces: [], lines: [], project: JSON.parse(snapshot()), dsOps: new Map(), dsPrefixes: new Map() };
   const fail = (i, e) => { if (e instanceof ToolError) plan.errors.push({ op: i, message: e.message }); else throw e; };
   const prefixesOf = (ds) => {
     if (!plan.dsPrefixes.has(ds)) plan.dsPrefixes.set(ds, { ...ds.prefixes });
     return plan.dsPrefixes.get(ds);
   };
-  // Namespaces first, wherever they stand.
+  // Reserve names on detached datasets so namespace and triple operations can
+  // refer to them without opening a dataset during preview or re-check.
+  plan.created = [];
+  const resolveDataset = (ref) => ref ? datasetOf([...datasets, ...plan.created], ref) : datasetOf(datasets);
+  // Project prefixes must be in place before choosing a free instance prefix.
   withProject(plan.project, () => {
-    ops.forEach((x, i) => {
-      if (x.op !== "namespace") return;
+    const declare = (x, i) => {
       try {
         const prefix = String(x.prefix ?? "").trim(), iri = String(x.iri ?? "").trim();
         if (!PREFIX_NAME.test(prefix)) throw new ToolError(`"${prefix}" is not a prefix name.`);
-        if (!/^[a-z][\w+.-]*:\S*[#/:]$/i.test(iri) || /[<>"{}|^`\\\s]/.test(iri)) throw new ToolError(`"${iri}" is not a namespace IRI ending in /, # or :.`);
+        checkNamespaceIri(iri);
         if (x.target === "dataset") {
-          const ds = datasetOf(datasets, x.dataset);
+          const ds = resolveDataset(x.dataset);
           const own = prefixesOf(ds), all = { ...knownPrefixes(), ...own };
           if (all[prefix] != null && all[prefix] !== iri) throw new ToolError(`${prefix}: is already ${all[prefix]} in ${ds.name}.`);
           if (own[prefix] === iri) return;
@@ -8859,18 +8987,43 @@ function planTab(ops) {
           plan.lines.push({ group: "project", text: `prefix ${prefix}: = ${iri}` });
         }
       } catch (e) { fail(i, e); }
+    };
+    ops.forEach((x, i) => { if (x.op === "namespace" && x.target !== "dataset") declare(x, i); });
+    ops.forEach((x, i) => {
+      if (x.op !== "create_dataset") return;
+      try {
+        const name = x.dataset;
+        if (typeof name !== "string" || !name.trim() || name.trim() !== name || /[\\/\x00-\x1f]/.test(name))
+          throw new ToolError("create_dataset needs a dataset name without a path.");
+        if ([...datasets, ...plan.created].some((d) => d.name === name || d.id === name))
+          throw new ToolError('Dataset "' + name + '" already exists in this project.');
+        const iri = x.iri ?? instanceNamespaceFor();
+        checkNamespaceIri(iri);
+        if (iri === ontologyNamespace()) throw new ToolError("Use a separate instance namespace.");
+        const ds = emptyDataset(name, iri);
+        // Keep preview groups stable when a follow-up extends this proposal.
+        const earlier = reserved.find((d) => d.name === name);
+        if (earlier) ds.id = earlier.id;
+        plan.created.push(ds);
+        plan.dsOps.set(ds, []);
+        const target = "dataset:" + ds.id, line = "create dataset " + name + " (" + iri + ")";
+        const label = x.action || line;
+        plan.actions.push({ label, target, create: ds, ops: [], lines: [line] });
+        plan.lines.push({ group: target, text: line, action: label });
+      } catch (e) { fail(i, e); }
     });
+    ops.forEach((x, i) => { if (x.op === "namespace" && x.target === "dataset") declare(x, i); });
   });
   // Then the rest, in order, grouped into actions.
   let current = null;
   withProject(plan.project, () => {
     ops.forEach((x, i) => {
-      if (x.op === "namespace") return;
+      if (x.op === "namespace" || x.op === "create_dataset") return;
       try {
         const label = String(x.action || "").trim();
         let target, resolved, line, change = null;
         if (x.op === "add" || x.op === "remove") {
-          const ds = datasetOf(datasets, x.dataset);
+          const ds = resolveDataset(x.dataset);
           const view = { ...ds, prefixes: prefixesOf(ds) };
           const inst = instanceNamespace(view)?.prefix ?? null;
           const s = termFor(x.s, view, { blank: true, bare: inst });
@@ -9033,7 +9186,7 @@ async function checkProposal(prop) {
       prop.rulesChanged.push(...changed.map((c) => (many ? `${label(part)}: ${c}` : c)));
       if (!withProject(plan.project, () => hasRules())) return;
       const ruledNow = hasRules();
-      for (const ds of datasets.filter((x) => plan.dsOps.has(x) || changed.length)) {
+      for (const ds of [...datasets, ...plan.created].filter((x) => plan.dsOps.has(x) || changed.length)) {
         const ops = plan.dsOps.get(ds) || [];
         const fresh = ds.report && !reportStaleFor(ds.report) ? ds.report : null;
         jobs.push({ doc: part.doc, ds, changed: changed.length > 0,
@@ -9084,7 +9237,7 @@ function setProposalPhase(phase, extra = {}) {
 function startProposal(instruction, ops, rebuilt = false, client = "", earlier = null) {
   const prev = proposal && ["checking", "ready", "blocked"].includes(proposal.phase) ? proposal : null;
   if (prev) prev.phase = "replaced";
-  const plan = planProposal(ops);
+  const plan = planProposal(ops, prev);
   proposal = { dropped: rebuilt ? prev?.dropped : [], earlier: earlier ?? (rebuilt ? proposal?.earlier || [] : []), id: rebuilt && proposal ? proposal.id : `p${++proposalSeq}`, instruction, ops, plan, base: proposalBase(),
     client: client || (CHAT?.running && CHAT.model?.model) || MODEL.client?.name || "", rebuilt, phase: plan.errors.length ? "blocked" : "checking", changedAt: Date.now(),
     newErrors: [], rulesChanged: [], checks: [], error: "" };
@@ -9133,7 +9286,7 @@ function proposalTouched() {
 
 /** What applying a tab's part may have to take back if another part fails. */
 function partState(part) {
-  return { project: snapshot(), undo: undoStack.slice(), redo: redoStack.slice(), dirty, unsaved, edits,
+  return { project: snapshot(), datasetIndex, undo: undoStack.slice(), redo: redoStack.slice(), dirty, unsaved, edits,
     datasets: datasets.map((ds) => ({ ds, prefixes: { ...ds.prefixes }, log: ds.log?.length ?? 0, dirty: ds.dirty, done: [] })) };
 }
 function applyPart(plan, kept) {
@@ -9144,7 +9297,12 @@ function applyPart(plan, kept) {
     markUnsaved();
   }
   for (const a of plan.actions) {
-    if (a.target === "project") mutate(() => { for (const r of a.ops) execTboxOp(r); });
+    if (a.create) {
+      datasets.push(a.create);
+      if (datasetIndex < 0) datasetIndex = datasets.length - 1;
+      pushHistory({ kind: "dataset", dsId: a.create.id, dataset: a.create, label: a.label });
+      markUnsaved();
+    } else if (a.target === "project") mutate(() => { for (const r of a.ops) execTboxOp(r); });
     else {
       const ds = datasets.find((d) => `dataset:${d.id}` === a.target);
       const at = kept.datasets.find((x) => x.ds === ds);
@@ -9154,6 +9312,8 @@ function applyPart(plan, kept) {
 }
 /** Take a tab's part back: its project, history and data as they were before. */
 function undoPart(kept) {
+  datasets.length = kept.datasets.length;
+  datasetIndex = kept.datasetIndex;
   P = JSON.parse(kept.project);
   undoStack.splice(0, Infinity, ...kept.undo);
   redoStack.splice(0, Infinity, ...kept.redo);
@@ -9211,13 +9371,18 @@ function discardProposal(by) {
   setProposalPhase("discarded", { decidedBy: by });
 }
 
+function proposalDatasetName(p, doc, group) {
+  const created = p.plan.parts.find((part) => part.doc === doc.docId)?.plan.created || [];
+  return [...created, ...(doc.datasets || [])].find((ds) => "dataset:" + ds.id === group)?.name || group;
+}
+
 /** The proposal as the model sees it. */
 function proposalState() {
   const p = proposal;
   const many = p.plan.parts.length > 1;
   const where = (a) => {
     const d = docAt(tabOfDoc(a.doc));
-    const name = a.target === "project" ? "project" : (d?.datasets || []).find((x) => `dataset:${x.id}` === a.target)?.name || a.target;
+    const name = a.target === "project" ? "project" : d ? proposalDatasetName(p, d, a.target) : a.target;
     return many && d ? `${docLabel(d)} · ${name}` : name;
   };
   return {
@@ -9238,12 +9403,55 @@ function proposalState() {
   };
 }
 
+// Parse once, then retain ordinary add operations for review, rechecks and undo.
+// Turtle prefix declarations are local to the snippet, never dataset bindings.
+async function expandDatasetImport(ops) {
+  const at = ops.findIndex((op) => op?.op === "import_dataset");
+  const { project, dataset, action, content } = ops[at];
+  if (ops.slice(at + 1).some((op) => op?.op === "import_dataset")) throw new ToolError("Import one Turtle document per call.");
+  if (typeof dataset !== "string" || !dataset.trim()) throw new ToolError("Give the target dataset id or name.");
+  if (typeof content !== "string" || !content.trim()) throw new ToolError("Give inline Turtle as content.");
+  if (new TextEncoder().encode(content).length > 65536) throw new ToolError("Inline Turtle exceeds 64 KiB.");
+  const res = await fetch("api/instance-data", {
+    method: "POST", headers: { "Content-Type": "text/turtle", ...API_HEADERS }, body: content,
+  });
+  const data = await res.json();
+  if (!res.ok) throw new ToolError(data.error || `HTTP ${res.status}`);
+  if (data.schema) throw new ToolError("Import only instance data, without ontology or SHACL definitions.");
+  if (!data.triples) throw new ToolError("The Turtle contains no statements.");
+  if (data.triples + ops.length - 1 > 500) throw new ToolError("Import would exceed 500 operations in this call.");
+  const iri = (id) => {
+    if (id.startsWith("_:")) throw new ToolError("Inline import requires named nodes. Replace blank nodes with IRIs.");
+    if (id.startsWith("https://example.invalid/")) throw new ToolError("Use absolute IRIs or declare a Turtle @base.");
+    return `<${id}>`;
+  };
+  const adds = [];
+  for (const { id, statements } of data.subjects) {
+    for (const [predicate, value] of statements) {
+      let o;
+      if (value.startsWith('"') || value.startsWith("'")) {
+        const { lexical, datatype, lang } = parseLiteral(value);
+        o = { value: lexical, datatype: datatype && iri(datatype), lang };
+      } else o = iri(value);
+      adds.push({ op: "add", project, dataset, action: action || `Import Turtle into ${dataset}`, s: iri(id), p: iri(predicate), o });
+    }
+  }
+  return [...ops.slice(0, at), ...adds, ...ops.slice(at + 1)];
+}
+
 async function toolPropose({ instruction, ops, replace }, first) {
   if (typeof instruction !== "string" || !instruction.trim()) throw new ToolError("Give the user's request as instruction.");
   if (!Array.isArray(ops) || !ops.length) throw new ToolError("Give at least one operation.");
   if (active < 0) throw new ToolError("No project is open.");
   // Pin implicit projects before a follow-up can switch tabs.
   ops = ops.map((op) => op && typeof op === "object" && !op.project ? { ...op, project: docId } : op);
+  if (ops.some((op) => op?.op === "import_dataset")) {
+    const base = proposalBase(), previous = proposal, phase = previous?.phase;
+    ops = await expandDatasetImport(ops);
+    if (base !== proposalBase() || proposal !== previous || proposal?.phase !== phase) {
+      throw new ToolError("Project or proposal changed during Turtle import. Check session and retry.");
+    }
+  }
   // A new request extends the pending proposal; a correction in the same request replaces
   // only its own part. The built-in chat says which call starts a request (first); MCP has
   // no turns, so a ready proposal counts as the end of one. replace: true withdraws it all.
@@ -9276,9 +9484,61 @@ function toolDiscard({ id }) {
   return proposalState();
 }
 
+// Save and download operate on applied state only. The caller cannot supply a
+// path or reuse the user's writable file handle, even for an open JSON file.
+async function toolSaveProject(args) {
+  if (Object.keys(args).length) throw new ToolError("save_project takes no arguments and saves the active project in this browser.");
+  if (datasetsRestoring.has(docId)) throw new ToolError("Wait for this project's datasets to finish loading.");
+  if (active < 0 || isBlankDoc(captureDoc())) throw new ToolError("No non-empty project is active.");
+  const project = docId;
+  if (!await keepInBrowser()) throw new ToolError("Could not save in browser storage. Export a file instead.");
+  const current = docs.map((_, i) => docAt(i)).find((d) => d.docId === project);
+  return { project, status: "saved_in_browser", unsaved: current?.unsaved };
+}
+
+async function toolExportProject(args) {
+  const { format } = args;
+  if (Object.keys(args).some((k) => k !== "format")) throw new ToolError("Only format is accepted. Downloads use browser settings.");
+  if (active < 0) throw new ToolError("No project is open.");
+  if (datasetsRestoring.has(docId) && ["abox", "combined", "backup"].includes(format))
+    throw new ToolError("Wait for this project's datasets to finish loading.");
+  const project = docId, ds = currentDataset();
+  let result;
+  switch (format) {
+    case "json": {
+      const name = `${turtleStem()}.json`;
+      download(JSON.stringify(serialize(), null, 2) + "\n", name, "application/json");
+      result = { name };
+      break;
+    }
+    case "abox":
+      if (!ds) throw new ToolError("No active dataset to export.");
+      result = exportInstanceTtl();
+      break;
+    case "shapes":
+    case "ontology":
+    case "combined":
+      if (format === "shapes" && !hasShapes()) throw new ToolError("This project has no shapes to export.");
+      result = await exportTtl(format);
+      break;
+    case "bundle":
+      result = await exportBundle();
+      break;
+    case "backup":
+      try { result = { name: await exportBackup() }; }
+      catch (e) { throw new ToolError(e.message); }
+      break;
+    default: throw new ToolError("Choose json, ontology, shapes, abox, combined, bundle or backup.");
+  }
+  if (!result?.name) throw new ToolError(`Could not export ${format}. Check the message in Semantic Loom.`);
+  return { project, format, status: "download_requested", confirmed: false, ...result,
+    ...(["abox", "combined"].includes(format) ? { dataset: ds?.id ?? null } : {}) };
+}
+
 const TOOLS = {
+  save_project: toolSaveProject, export_project: toolExportProject,
   session: toolSession, select: toolSelect, search: toolSearch, read: toolRead, neighbors: toolNeighbors, rules: toolRules,
-  problems: toolProblems, propose: toolPropose, proposal: toolProposal, discard: toolDiscard,
+  problems: toolProblems, validate: toolValidate, propose: toolPropose, proposal: toolProposal, discard: toolDiscard,
 };
 async function runTool(name, args, first) {
   const fn = TOOLS[name];
@@ -9733,7 +9993,7 @@ function drawPanel() {
       const d = docAt(tabOfDoc(c.doc));
       if (!d) return c.group;
       return c.group === "project" ? `Project · ${docLabel(d)}`
-        : `Dataset · ${(d.datasets || []).find((x) => `dataset:${x.id}` === c.group)?.name || c.group}${c.doc !== docId ? ` · ${docLabel(d)}` : ""}`;
+        : `Dataset · ${proposalDatasetName(p, d, c.group)}${c.doc !== docId ? ` · ${docLabel(d)}` : ""}`;
     };
     for (const list of groups.values()) {
       pp.push(h("div", { class: "cp-group", text: groupName(list[0]) }));

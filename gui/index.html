@@ -39,6 +39,7 @@
         <div id="open-menu" class="menu" role="menu" aria-label="Open" hidden>
           <button type="button" role="menuitem" id="open-btn"><span class="mi-main"><span class="mi-label">Open project…</span><span class="mi-sub">JSON, or import TTL / OWL / RDF as a new tab</span></span><kbd>Ctrl+O</kbd></button>
           <button type="button" role="menuitem" id="open-instance-btn"><span class="mi-main"><span class="mi-label">Open instance data…</span><span class="mi-sub" id="open-instance-sub">Turtle bound to this project, shown in ABox</span></span></button>
+          <button type="button" role="menuitem" id="restore-btn"><span class="mi-main"><span class="mi-label">Restore backup…</span><span class="mi-sub">Open a .loom.zip file in a new tab</span></span></button>
           <button type="button" role="menuitem" id="open-rules-btn"><span class="mi-main"><span class="mi-label">Bind SHACL rules…</span><span class="mi-sub">A rule file maintained elsewhere, run as written</span></span></button>
         </div>
       </div>
@@ -53,12 +54,14 @@
           <button type="button" role="menuitem" id="export-instance-btn" title="Download the active dataset's file"><span class="mi-label">Instance data · ABox</span><span class="mi-file" id="export-instance-file"></span></button>
           <button type="button" role="menuitem" id="combined-ttl-btn" title="Write the ontology, its shapes and the active dataset to one Turtle file"><span class="mi-main"><span class="mi-label">Combined · one file</span><span class="mi-sub" id="combined-ttl-sub"></span></span><span class="mi-file" id="combined-ttl-file"></span></button>
           <button type="button" role="menuitem" id="export-prov-btn" title="Download the active dataset's exported versions and their edits as PROV-O"><span class="mi-label">Provenance · PROV-O</span><span class="mi-file" id="export-prov-file"></span></button>
+          <button type="button" role="menuitem" id="backup-btn"><span class="mi-main"><span class="mi-label">Backup · .loom.zip</span><span class="mi-sub">This project, all its datasets and bound rules</span></span></button>
           <button type="button" role="menuitem" id="bundle-btn" title="Export all open ontologies with a local import catalog"><span class="mi-label">Bundle · all projects</span><span class="mi-file">ZIP + import catalog</span></button>
           <div class="menu-sep" role="separator"></div>
           <button type="button" role="menuitemcheckbox" id="shapes-export-toggle" aria-checked="true" title="Off: the Ontology file also holds the shapes, as in projects made before separate exports"><span class="mi-label">Shapes in a file of their own</span></button>
         </div>
       </div>
     </div>
+    <input type="file" id="restore-file-input" accept=".loom.zip,.zip,application/zip" hidden>
     <input type="file" id="instance-file-input" accept=".ttl,text/turtle" hidden>
     <input type="file" id="rules-file-input" accept=".ttl,.nt,.n3,.jsonld,.rdf,.owl,.xml" hidden>
     <input type="file" id="file-input" accept=".json,.ttl,.owl,.rdf,.xml,.nt,.n3,.jsonld,application/json,text/turtle" hidden>

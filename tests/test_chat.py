@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from test_mcp_server import connect_mcp, fake_page, mcp, page_post, post, server
+from test_mcp_server import ROOT, connect_mcp, fake_page, mcp, page_post, post, server
 from test_models import KEY, entry, models, reply
 
 
@@ -128,7 +128,9 @@ def test_chat_uses_bridge_and_replays_earlier_turns(server, monkeypatch, protoco
     assert json.loads(tool_content) == {"phase": "ready", "trace": "[redacted]"}
     assert messages[-2]["role"] == "assistant"
     assert messages[-1] == {"role": "user", "content": "What does it create?"}
-    assert len(requests[0]["tools"]) == 10
+    catalog = json.loads((ROOT / "gui" / "tools.json").read_text(encoding="utf-8"))
+    names = [tool.get("function", tool)["name"] for tool in requests[0]["tools"]]
+    assert names == [tool["name"] for tool in catalog["tools"]]
 
 
 def wait_for_calls(server, page):
