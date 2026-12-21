@@ -1,4 +1,4 @@
-// Terms from projects currently open in the ontology editor.
+// Terms from projects currently open in the ontology editor, and TriG graph selection helpers.
 "use strict";
 (() => {
   const SHEETS = [
@@ -129,4 +129,46 @@
   }
 
   window.OpenImports = { answersTo, termsOfProject, resolveOpenImports };
+
+  // ---- TriG input (#68): the server splits a .trig file into its graphs,
+  // the user picks some, and their union opens as a Turtle working copy.
+  const COUNTS = ["ontology", "shapes", "instances", "total"];
+
+  const isTrig = (name) => /\.trig$/i.test(String(name || ""));
+
+  /** File name of the Turtle working copy made from a TriG file. */
+  const turtleName = (name) => String(name || "graphs.trig").replace(/\.trig$/i, "") + ".ttl";
+
+  /** Check a POST /api/trig preview and normalise its graph list. */
+  function parseGraphs(data) {
+    const graphs = data && Array.isArray(data.graphs) ? data.graphs : null;
+    if (!graphs) throw new Error("The server did not list the graphs of this TriG file.");
+    if (!graphs.length) throw new Error("This TriG file has no graphs.");
+    return graphs.map((g, index) => {
+      const out = { index, name: g && typeof g.name === "string" ? g.name : "" };
+      for (const key of COUNTS) {
+        const n = Number(g && g[key]);
+        out[key] = Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+      }
+      return out;
+    });
+  }
+
+  /** Row label of a graph: the default graph comes first and may have no name. */
+  const graphLabel = (graph) => graph.name || (graph.index === 0 ? "Default graph" : `Graph ${graph.index + 1}`);
+
+  /** Query string selecting graphs by their position, in file order. */
+  function selectQuery(indices) {
+    const list = [...new Set((indices || []).map(Number))].filter((i) => Number.isInteger(i) && i >= 0).sort((a, b) => a - b);
+    if (!list.length) throw new Error("Select at least one graph.");
+    return `select=${list.join(",")}`;
+  }
+
+  /** Check a POST /api/trig?select=… reply and return its Turtle. */
+  function parseTurtle(data) {
+    if (!data || typeof data.turtle !== "string") throw new Error("The server did not return Turtle for the selected graphs.");
+    return data.turtle;
+  }
+
+  window.TrigImport = { isTrig, turtleName, parseGraphs, graphLabel, selectQuery, parseTurtle };
 })();

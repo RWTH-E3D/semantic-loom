@@ -14,7 +14,7 @@ step:
   Manchester definitions on a canvas, not in nested forms.
 - **Write the rules (SHACL).** Node and property shapes in editable tables,
   checked against your data in one click.
-- **Walk the data (ABox).** Open a Turtle file of instances and follow their
+- **Walk the data (ABox).** Open a Turtle or TriG file of instances and follow their
   links hop by hop. An edit that breaks a rule is stopped before it lands,
   and an OWL 2 RL reasoner shows what follows from what you asserted.
 - **Let a model do the typing, and keep the last word.** Describe a change in
@@ -71,7 +71,13 @@ files maintained elsewhere can be bound read-only.
 
 ## Instance data (ABox)
 
-**Open ▸ Open instance data** binds a Turtle file of individuals to the
+Drop an RDF file in any view to [choose what to import](docs/help.md#drop-an-rdf-file).
+**Open as new project** keeps the selected TriG graphs separate. You can
+also merge into a chosen graph or import only the instance data.
+Try [building-mixed.trig](tests/fixtures/building-mixed.trig).
+See [Graph projects](docs/help.md#choosing-graphs-in-a-trig-file).
+
+**Open ▸ Open instance data** binds a Turtle or TriG file of individuals to the
 project. The ABox view draws the neighbourhood of an instance, hop by hop;
 the inspector edits its types, values and links.
 
@@ -79,8 +85,9 @@ the inspector edits its types, values and links.
   violation blocks the change, a new warning asks for confirmation. Undo and
   redo are checked the same way.
 - **Validate** reports every result, linked to its instance and its shape.
-- **Run reasoning** shows OWL 2 RL inferred types and links next to the
-  asserted data.
+- **Run reasoning**, pinned right on the project tab row, shows OWL 2 RL inferred types and links next to the
+  asserted data, or only TBox results without a dataset. Each project tab keeps
+  its own results, marked outdated after edits.
 - Literals keep their exact spelling, datatype and language, and blank nodes
   their structure, through export and reopening.
 - **Mixed files**: a Turtle file that holds an ontology, shapes and instance

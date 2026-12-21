@@ -1,0 +1,16 @@
+@prefix ex: <https://example.org/onto#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# default graph
+ex:room-101 a ex:Room ; ex:label "Room 101" .
+
+<https://example.org/graphs/sensors> {
+  ex:sensor-1 a ex:Sensor ; ex:label "Sensor 1" ; ex:locatedIn ex:room-101 .
+  ex:sensor-2 a ex:Sensor ; ex:label "Sensor 2" .
+}
+
+<https://example.org/graphs/rooms> {
+  ex:room-102 a ex:Room ; ex:label "Room 102" .
+}

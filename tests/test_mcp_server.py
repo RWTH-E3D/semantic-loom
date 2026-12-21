@@ -105,12 +105,14 @@ def test_mcp_session_relays_tool_calls_to_the_page(server):
         _, listed = mcp(server, token, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         names = [t["name"] for t in listed["result"]["tools"]]
         assert names == ["session", "select", "search", "read", "neighbors", "rules", "problems",
-                         "validate", "propose", "proposal", "discard", "save_project", "export_project"]
+                         "validate", "run_reasoning", "reasoning_status", "propose", "proposal", "discard",
+                         "list_graphs", "read_graph", "select_graphs",
+                         "create_graph", "rename_graph", "delete_graph", "save_project", "export_project"]
         save, export = [t["inputSchema"] for t in listed["result"]["tools"][-2:]]
         assert save["properties"] == {} and not save["additionalProperties"]
         assert export["required"] == ["format"] and not export["additionalProperties"]
         assert set(export["properties"]["format"]["enum"]) == {
-            "json", "ontology", "shapes", "abox", "combined", "bundle", "backup"}
+            "json", "ontology", "shapes", "abox", "combined", "trig", "bundle", "backup", "turtle"}
         _, called = mcp(server, token, {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                                                       "params": {"name": "session", "arguments": {}}})
         assert called["result"]["isError"] is False

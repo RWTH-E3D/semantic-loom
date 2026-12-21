@@ -8,6 +8,11 @@ const path = require("path");
 
 const OUT = process.env.OUT_DIR;
 fs.mkdirSync(OUT, { recursive: true });
+const CHAIN = path.join(OUT, "chain.ttl");
+fs.writeFileSync(CHAIN, `@prefix ex: <https://example.org/building#> .
+${[1, 2, 3, 4, 5, 6].map((i) => `ex:c${i} a ex:Room ; ex:next ex:c${i + 1} .`).join("\n")}
+ex:c7 a ex:Room .
+`);
 const DATA = path.join(OUT, "rooms.ttl"), RULES = path.join(OUT, "room-rules.ttl");
 fs.writeFileSync(DATA, `@prefix ex: <https://example.org/building#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
@@ -77,7 +82,7 @@ const report = (page) => page.locator("#instance-report section.report");
 
     // 5. The list: a badge per instance with results, and a filter to only those (r1 conforms).
     assert.equal(await page.locator(".instance-subject .count-badge").count(), 3);
-    await page.locator("#instance-problems", { hasText: "3 with results" }).click();
+    await page.locator("#instance-problems", { hasText: "3 ⚠" }).click();
     await page.waitForFunction(() => document.querySelectorAll(".instance-subject").length === 3);
     assert.equal(await page.locator(".instance-subject", { hasText: "r1" }).count(), 0);
     await page.locator("#instance-problems").click();
@@ -103,10 +108,54 @@ const report = (page) => page.locator("#instance-report section.report");
     await report(page).locator(".report-stale").waitFor({ state: "detached" });
     assert.equal(await page.locator(".instance-subject .count-badge").count(), 2, "fresh results mark the list again");
 
+    // 6b. The Instances header keeps its caption, count and toggle on one 32 px row (#82).
+    const hdr = await page.evaluate(() => {
+      const head = document.querySelector("#instance-count").parentElement, hr = head.getBoundingClientRect();
+      const rects = ["#instance-count", "#instance-problems", "#new-instance-btn"].map((q) => document.querySelector(q).getBoundingClientRect());
+      const title = head.querySelector(".section-title").getBoundingClientRect(), t = document.querySelector("#instance-problems");
+      return { head: hr.height, title: title.toJSON(), items: rects.map((r) => r.toJSON()), toggleH: t.getBoundingClientRect().height,
+        toggleLines: t.getClientRects().length, label: t.getAttribute("aria-label") };
+    });
+    assert.equal(hdr.head, 32, "the header row is 32 px");
+    assert.equal(hdr.toggleH, 24, "the toggle is a 24 px chip");
+    assert.equal(hdr.toggleLines, 1, "the toggle label does not wrap");
+    assert.match(hdr.label, /^\d+ with results/, "the full wording stays in the accessible name");
+    const ordered = [hdr.title, ...hdr.items];
+    ordered.slice(1).forEach((r, i) => assert.ok(r.left - ordered[i].right >= 8 - 0.5, `8 px between header items ${i} and ${i + 1}: ${r.left - ordered[i].right}`));
+    for (const r of ordered) assert.ok(Math.abs((r.top + r.height / 2) - (ordered[0].top + ordered[0].height / 2)) <= 9, "header items share one row");
+
     // 7. Closing the report leaves a button to bring it back.
     await report(page).getByRole("button", { name: "Close report" }).click();
     await page.locator("#instance-report-btn").click();
     await report(page).waitFor();
+
+    // 7b. Opening the report re-fits a graph that would run under it; closing keeps a graph that still fits (#82).
+    await pick(page, "Open", /^Open instance data/, CHAIN);
+    await page.locator('[data-dataset="chain.ttl"]').waitFor();
+    await page.locator('.instance-subject[aria-label="https://example.org/building#c4"]').click();
+    await page.selectOption("#instance-hops", "all");
+    await page.locator(".inode").nth(5).waitFor();
+    const cardsBelow = () => page.evaluate(() => {
+      const c = document.querySelector("#instance-canvas").getBoundingClientRect(), rep = document.querySelector("#instance-report .report");
+      const limit = rep ? rep.getBoundingClientRect().top : c.bottom;
+      return { limit, cards: [...document.querySelectorAll("#instance-world .inode")].map((e) => e.getBoundingClientRect().bottom), top: c.top,
+        tops: [...document.querySelectorAll("#instance-world .inode")].map((e) => e.getBoundingClientRect().top), zoom: document.querySelector("#instance-zoom").textContent };
+    });
+    let g = await cardsBelow();
+    assert.ok(g.cards.every((b) => b <= g.limit + 0.5) && g.tops.every((t) => t >= g.top - 0.5), `graph in the canvas before the report: ${JSON.stringify(g)}`);
+    // Zoom in so the graph overflows the area above a report, then dock the report.
+    await page.locator("#instance-zoom-in").click();
+    await page.locator("#instance-validate").click();
+    await report(page).waitFor();
+    await page.waitForTimeout(300);
+    g = await cardsBelow();
+    assert.ok(g.cards.every((b) => b <= g.limit + 0.5), `every card above the report after it opens: ${JSON.stringify(g)}`);
+    assert.ok(g.tops.every((t) => t >= g.top - 0.5), "and below the canvas top");
+    await report(page).getByRole("button", { name: "Close report" }).click();
+    await page.locator("#instance-report-btn").waitFor();
+    g = await cardsBelow();
+    assert.ok(g.cards.every((b) => b <= g.limit + 0.5) && g.tops.every((t) => t >= g.top - 0.5), "the graph still fits once the report closes");
+    await page.locator('[data-dataset="rooms.ttl"]').click();
 
     // 8. The ontology is checked on its own from the Shapes view, without touching the dataset's report.
     await page.getByRole("button", { name: "Shapes", exact: false }).first().click();

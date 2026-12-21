@@ -218,6 +218,13 @@ function h(tag, attrs, ...children) {
   if (value !== undefined) el.value = value;
   return el;
 }
+/** A 16 px stroke icon (currentColor), for buttons that would otherwise rely on a glyph character. */
+function glyph(d, size = 16) {
+  const box = document.createElement("span");
+  box.innerHTML = `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="${d}"/></svg>`;
+  return box.firstChild;
+}
+const GLYPH_PLUS = "M12 5v14M5 12h14", GLYPH_CLOSE = "M6 6l12 12M18 6L6 18";
 function svg(tag, attrs) {
   const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
   for (const [k, v] of Object.entries(attrs || {})) if (v != null) el.setAttribute(k, v);
@@ -1326,6 +1333,12 @@ function redo() { stepGuarded(false); }
 function stepHistory(from, to, backwards) {
   const entry = from.at(-1);
   if (!entry) return;
+  if (entry.kind === "graphs") {
+    to.push(graphHistory());
+    showGraphs(from.pop());
+    render();
+    return;
+  }
   if (entry.kind === "dataset") {
     const ds = entry.dataset;
     if (backwards) {
@@ -1763,7 +1776,10 @@ function saveStatusText() {
 }
 function renderSaveStatus() {
   if (inDocDepth) return;
-  $("save-status").textContent = saveStatusText();
+  const status = $("save-status"), text = saveStatusText();
+  status.textContent = text;
+  status.title = text;
+  status.classList.toggle("err", Boolean(keepFailed));
   $("undo-btn").disabled = !undoStack.length;
   $("redo-btn").disabled = !redoStack.length;
   const aboxHistory = undoStack.some((e) => e.kind === "abox");
@@ -2068,10 +2084,17 @@ function render(opts = {}) {
   renderViewbar(vis, nodes);
   renderMetrics();
   applyViewport();
+  renderGraphPanel(P.rdf?.store ?? { graphs: [{ id: "g0", name: "", triples: [] }], visible: ["g0"], write: "g0", prefixes: {} }, {
+    current: () => graphState(active), pending: writeLocked, checking: datasets.some(ds => ds.gate?.phase === "checking"),
+    select: (graphs, write) => selectGraphs({ project: docId, graphs, write }),
+    propose: ops => toolPropose({ instruction: "Edit graphs in " + docLabel(captureDoc()), ops }), toast,
+  });
+  writeWasLocked = writeLocked();
   renderSidebar(nodes);
   renderShapesView();
   renderStatus();
   renderSaveStatus();
+  renderReasoningStatus();
   renderDatalists();
   $("hint").hidden = nodes.length > 0;
   if (opts.keepInspector) syncVersionIriPreview();
@@ -2213,6 +2236,7 @@ function renderMetrics() {
     group("Property axioms", m.propertyAxioms), group("Hierarchy & documentation", m.hierarchy),
   ] : []));
   box.classList.toggle("open", open);
+  placeAsk();
 }
 
 function setView(fn) { fn(P.layout.view); setDirty(true); render(); }
@@ -2228,7 +2252,7 @@ function renderLegend() {
   const btn = (label, icon, on, onclick, title) => {
     const b = h("button", { type: "button", class: `legend-item${on ? "" : " off"}`, "aria-pressed": String(on), title, onclick });
     if (icon) b.innerHTML = `<svg width="22" height="8" aria-hidden="true">${icon}</svg>`;
-    b.append(label);
+    b.append(h("span", { class: "lg-label", text: label }));
     return b;
   };
   $("legend").replaceChildren(
@@ -2464,7 +2488,7 @@ function renderSidebar(nodes) {
   wrap.replaceChildren();
   const section = (sheet, title, count, addLabel, onAdd) => h("div", { class: "list-head", "data-drop-root": sheet, title: "Drop here to make it a top-level term" },
     h("span", { class: "section-title", text: `${title} · ${count}` }),
-    h("button", { type: "button", class: "add-btn", "aria-label": addLabel, title: addLabel, onclick: onAdd, text: "+" }));
+    h("button", { type: "button", class: "add-btn", "aria-label": addLabel, title: addLabel, onclick: onAdd }, glyph(GLYPH_PLUS)));
   const item = (text, selected, onClick, opts = {}) => h("button", {
     type: "button", class: `term${selected ? " selected" : ""}${opts.ext ? " external" : ""}${opts.bad ? " has-problem" : ""}${opts.deprecated ? " deprecated" : ""}`,
     style: opts.indent ? `padding-left:${8 + opts.indent * 14}px` : null, onclick: onClick,
@@ -2510,7 +2534,7 @@ function renderSidebar(nodes) {
     .some((v) => v && String(v).toLowerCase().includes(q));
   const shapeLists = () => {
     const head = (title, count, label, onAdd) => h("div", { class: "list-head" }, h("span", { class: "section-title", text: `${title} · ${count}` }),
-      h("button", { type: "button", class: "add-btn", "aria-label": label, title: label, onclick: onAdd, text: "+" }));
+      h("button", { type: "button", class: "add-btn", "aria-label": label, title: label, onclick: onAdd }, glyph(GLYPH_PLUS)));
     const nodes = P.node_shapes.map((n, i) => ({ n, i })).filter(({ n }) => !anonymousShape(n.id));
     wrap.append(head("Node shapes", nodes.length, "Add node shape", () => addNodeShape()));
     for (const { n, i } of nodes) {
@@ -2676,7 +2700,7 @@ function focusField(key, selectAll) {
 }
 
 function head(kind, title, cls = "") {
-  return h("div", { class: "insp-head" }, h("div", { class: `insp-kind ${cls}`, text: kind }), h("div", { class: "insp-title", text: title }));
+  return h("div", { class: "insp-head" }, h("div", { class: `insp-kind ${cls}`, title: kind, text: kind }), h("div", { class: "insp-title", text: title }));
 }
 
 /** A text field bound to obj[key]; live updates while typing, one undo step per edit. */
@@ -2711,7 +2735,7 @@ function textField(label, obj, key, opts = {}) {
     });
   }
   input.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && Tag === "input") input.blur(); });
-  return h("div", { class: "field" }, h("label", { for: id, text: label }), input, err, opts.help ? h("div", { class: "help", text: opts.help }) : null);
+  return h("div", { class: "field" }, h("label", { for: id, text: label }), input, err, fieldHelp(input, opts.help));
 }
 
 /** A list of CURIE chips with an input that adds values (Enter or pick from the list). */
@@ -2731,9 +2755,9 @@ function chipsField(label, obj, key, opts = {}) {
   const chips = obj[key].map((v, i) => h("span", { class: "chip" },
     h("span", { text: v, title: opts.onChip ? "Select" : v, onclick: opts.onChip ? () => opts.onChip(v) : null }),
     h("button", { type: "button", "aria-label": `Remove ${v}`, text: "×", onclick: () => mutate(() => { obj[key] = obj[key].filter((_, j) => j !== i); }) })));
-  return h("div", { class: "field" }, h("span", { class: "flabel", text: label }),
-    h("div", { class: "chips", onclick: (ev) => { if (ev.target.classList.contains("chips")) input.focus(); } }, chips, input),
-    opts.help ? h("div", { class: "help", text: opts.help }) : null);
+  const box = h("div", { class: "chips", onclick: (ev) => { if (ev.target.classList.contains("chips")) input.focus(); } }, chips, input);
+  return h("div", { class: "field" }, h("span", { class: "flabel", text: label }), box,
+    fieldHelp(input, opts.help, box));
 }
 
 function idCommit(sheet, index) {
@@ -3113,7 +3137,7 @@ function classInspector(index, focusR) {
       chipsField("Sub-class of", c, "parent", { list: "dl-classes", onChip: selectRef }),
       chipsField("Equivalent to", c, "equivalentTo", { list: "dl-classes", onChip: selectRef, help: "Named classes with exactly the same instances" }),
       textField("Equivalent class definition", c, "equivalentClassExpression", { textarea: true, mono: true,
-        placeholder: "ex:Person and (ex:hasChild some ex:Person)",
+        placeholder: "ex:Room and (ex:hasWindow some ex:Window)",
         help: "Use Manchester syntax. Separate independent definitions with a semicolon (;)." }),
       chipsField("Disjoint with", c, "disjointWith", { list: "dl-classes", onChip: selectRef }),
       moreAnnotationsSection(c),
@@ -3391,7 +3415,7 @@ function metadataInspector() {
 
 // ---------------------------------------------------------------- SHACL shapes view
 
-let mainView = "canvas";      // "canvas" | "shapes" | "instances"; shared by every open project
+let mainView = "canvas";      // "canvas" | "shapes" | "instances"
 let ruleTexts = new Map();   // the active project's bound rule files (P.bound_rules): id → original text
 let shaclReport = null;       // the active project's last validation: the server's answer plus {fileName, text, format, key}
 let includeOntology = true;   // the validation dialog's last choice
@@ -3503,6 +3527,7 @@ function renderShapesView() {
   $("view-canvas").setAttribute("aria-pressed", String(mainView === "canvas"));
   $("view-shapes").setAttribute("aria-pressed", String(on));
   $("view-instances").setAttribute("aria-pressed", String(mainView === "instances"));
+  $("crumb-view").textContent = { canvas: "TBox", shapes: "Shapes", instances: "ABox" }[mainView];
   const count = P.node_shapes.length + P.property_shapes.length;
   const badge = $("shapes-count");
   const failing = shaclReport && !reportStale() && !shaclReport.conforms;
@@ -3517,11 +3542,12 @@ function renderShapesView() {
   const headEl = h("div", { class: "shapes-head" },
     h("div", { class: "titles" }, h("h1", { text: "SHACL shapes" }),
       h("div", { class: "help", text: `Shapes check instance data against fixed rules. They are exported ${P.shapes_export === "separate" ? "to a Turtle file of their own" : "in the ontology's Turtle file"}.` })),
-    validatingEl("shapes"),
-    h("button", { type: "button", class: "btn", id: "shapes-check", disabled: Boolean(validating), text: "Check ontology",
-      title: "Check the ontology's own classes and properties against the shapes and bound rule files", onclick: () => runOntologyValidation() }),
-    validateBtn,
-    h("button", { type: "button", class: "btn primary", text: "+ Node shape", onclick: () => addNodeShape() }));
+    h("div", { class: "shapes-actions" },
+      validatingEl("shapes"),
+      h("button", { type: "button", class: "btn", id: "shapes-check", disabled: Boolean(validating), text: "Check ontology",
+        title: "Check the ontology's own classes and properties against the shapes and bound rule files", onclick: () => runOntologyValidation() }),
+      validateBtn,
+      h("button", { type: "button", class: "btn primary", text: "+ Node shape", onclick: () => addNodeShape() })));
   const body = h("div", { class: "shapes-body" });
   body.append(rulesSection());
   if (!count) {
@@ -3810,14 +3836,44 @@ function deactivatedField(t) {
     onchange: (ev) => mutate(() => { t.deactivated = ev.target.checked ? "true" : ""; }) }),
   h("span", {}, h("span", { class: "cname", text: "Deactivated" }), h("span", { class: "cdesc", text: "Keep the shape, but skip it during validation (sh:deactivated)." })));
 }
+/**
+ * Per-field help: not a line under the field but a tooltip bubble, on hover (after 400 ms) and on keyboard focus of the control,
+ * gone on leave, blur and Escape. The control keeps it as its accessible description (a visually hidden element).
+ * `area` is what the pointer hovers (default: the control itself).
+ */
+var helpSeq = 0, helpTip = null, helpTimer = 0;
+function hideHelp() { clearTimeout(helpTimer); if (helpTip) helpTip.hidden = true; }
+function showHelp(text, area) {
+  clearTimeout(helpTimer);
+  if (!helpTip) { helpTip = h("div", { class: "help-tip", id: "help-tip", role: "tooltip", hidden: true }); document.body.append(helpTip); }
+  const r = area.getBoundingClientRect(), tip = helpTip;
+  tip.textContent = text;
+  tip.style.maxWidth = `${Math.max(200, Math.round(r.width))}px`;
+  tip.hidden = false;
+  const w = tip.offsetWidth, hgt = tip.offsetHeight;
+  const left = Math.max(8, Math.min(r.left, innerWidth - w - 8));
+  const top = r.bottom + 4 + hgt <= innerHeight - 8 ? r.bottom + 4 : Math.max(8, r.top - 4 - hgt);
+  tip.style.left = `${Math.round(left)}px`;
+  tip.style.top = `${Math.round(top)}px`;
+}
+function fieldHelp(control, text, area = control) {
+  if (!text) return null;
+  const id = `help-${++helpSeq}`;
+  control.setAttribute("aria-describedby", [control.getAttribute("aria-describedby"), id].filter(Boolean).join(" "));
+  area.addEventListener("mouseenter", () => { clearTimeout(helpTimer); helpTimer = setTimeout(() => showHelp(text, area), 400); });
+  area.addEventListener("mouseleave", hideHelp);
+  control.addEventListener("focus", () => showHelp(text, area));
+  control.addEventListener("blur", hideHelp);
+  control.addEventListener("keydown", (ev) => { if (ev.key === "Escape") hideHelp(); });
+  return h("span", { class: "sr-only", id, text });
+}
 function shapeBooleanField(label, t, key, help) {
   const v = t[key].toLowerCase();
   const options = [["", "—"], ["true", "True"], ["false", "False"]];
   if (v && !options.some(([value]) => value === v)) options.push([v, t[key]]);
-  return h("div", { class: "field" }, h("label", { for: `f-${key}`, text: label }),
-    h("select", { id: `f-${key}`, "data-f": key, value: v, onchange: (ev) => mutate(() => { t[key] = ev.target.value; }) },
-      options.map(([value, text]) => h("option", { value, text }))),
-    h("div", { class: "help", text: help }));
+  const select = h("select", { id: `f-${key}`, "data-f": key, value: v, onchange: (ev) => mutate(() => { t[key] = ev.target.value; }) },
+    options.map(([value, text]) => h("option", { value, text })));
+  return h("div", { class: "field" }, h("label", { for: `f-${key}`, text: label }), select, fieldHelp(select, help));
 }
 /** Name, description and message in several languages: the <name>_<lang> columns of a shape. */
 function shapeTextSection(t) {
@@ -4198,9 +4254,12 @@ function pickRuleFile(replaceId) {
   $("rules-file-input").click();
 }
 async function bindRuleFile(file, replaceId) {
-  if (!RDF_EXT.test(file.name)) { toast(`${file.name} is not an RDF file (.ttl, .nt, .n3, .jsonld, .rdf, .owl, .xml).`, true); return; }
+  if (!RDF_EXT.test(file.name)) { toast(`${file.name} is not an RDF file (${RDF_EXT_LIST}).`, true); return; }
   if (file.size > RULE_MAX) { toast(`${file.name} is larger than the 10 MB the local server accepts.`, true); return; }
   const doc = docId;
+  // A TriG file is bound as the Turtle union of the graphs the user picks.
+  try { file = await trigToTurtle(file); } catch (e) { toast(e.message, true); return; }
+  if (!file || doc !== docId) return;
   const text = await file.text();
   const sha256 = await sha256Hex(text);
   if (doc !== docId) return;  // the project was switched meanwhile
@@ -4483,7 +4542,7 @@ function openValidateDialog() {
     datasets.length > 1 ? pick("all", `All ${datasets.length} bound datasets`, "Each dataset gets its own report.") : "",
     pick("file", "A data file", "Not bound to the project and not saved")) : "";
   let chosen = shaclReport && shaclReport.text ? { name: shaclReport.fileName, text: shaclReport.text, format: shaclReport.format } : null;
-  const fileInput = h("input", { type: "file", id: "validate-file", hidden: true, accept: ".ttl,.nt,.n3,.jsonld,.rdf,.owl,.xml" });
+  const fileInput = h("input", { type: "file", id: "validate-file", hidden: true, accept: RDF_ACCEPT });
   const fileRow = h("div");
   const error = h("div", { class: "err", role: "alert", hidden: true });
   const showFile = () => {
@@ -4493,15 +4552,19 @@ function openValidateDialog() {
   const take = async (file) => {
     error.hidden = true;
     if (!file) return;
-    if (!RDF_EXT.test(file.name)) { error.textContent = `${file.name} is not an RDF file (.ttl, .nt, .n3, .jsonld, .rdf, .owl, .xml).`; error.hidden = false; return; }
-    if (file.size > 9.5 * 1024 * 1024) { error.textContent = `${file.name} is larger than the 10 MB the local server accepts.`; error.hidden = false; return; }
+    const fail = (message) => { error.textContent = message; error.hidden = false; };
+    if (!RDF_EXT.test(file.name)) { fail(`${file.name} is not an RDF file (${RDF_EXT_LIST}).`); return; }
+    if (file.size > 9.5 * 1024 * 1024) { fail(`${file.name} is larger than the 10 MB the local server accepts.`); return; }
+    // A TriG file is checked as the Turtle union of the graphs the user picks.
+    try { file = await trigToTurtle(file); } catch (e) { fail(e.message); return; }
+    if (!file) return;
     chosen = { name: file.name, text: await file.text(), format: file.name.split(".").pop().toLowerCase() };
     showFile();
   };
   fileInput.addEventListener("change", () => take(fileInput.files[0]));
   const zone = h("label", { for: "validate-file", class: "drop-zone" },
     h("span", { text: "Drop a data file here, or " }, h("span", { class: "link-text", text: "choose a file" })),
-    h("span", { class: "help", text: ".ttl · .nt · .n3 · .jsonld · .rdf · .owl · .xml — up to 10 MB" }), fileInput);
+    h("span", { class: "help", text: ".ttl · .trig · .nt · .n3 · .jsonld · .rdf · .owl · .xml — up to 10 MB" }), fileInput);
   zone.addEventListener("dragover", (ev) => { ev.preventDefault(); ev.stopPropagation(); zone.classList.add("over"); });
   zone.addEventListener("dragleave", () => zone.classList.remove("over"));
   zone.addEventListener("drop", (ev) => { ev.preventDefault(); ev.stopPropagation(); zone.classList.remove("over"); take(ev.dataTransfer.files[0]); });
@@ -4510,7 +4573,7 @@ function openValidateDialog() {
   const rules = boundRules().length ? ` and ${plural(boundRules().length, "bound rule file")}` : "";
   const privacy = h("div", { class: "privacy", text: "The file goes only to the local server on this computer and is not saved in the project." });
   const dialog = formDialog("Validate data with SHACL", [
-    h("div", { class: "help", style: "font-size:13px", text: datasets.length
+    h("div", { class: "help", text: datasets.length
       ? `Check instance data against the ${shapes}${rules} of this ontology.`
       : `Check an instance data file against the ${shapes} of this ontology.` }),
     sourceRows, zone, fileRow,
@@ -5065,11 +5128,25 @@ function fit() {
 /** Replace the active project (its draft is dropped with it). */
 function loadProject(raw, name, handle) {
   const p = normalize(raw);
-  if (docId) removeDraft(docId);
+  if (docId) { removeDraft(docId); dropReasoning(docId); }
   docId = newId();  // pending saves and requests check it, so they ignore the replaced project
   P = p;
   sel = null; focus = null; undoStack = []; redoStack = []; importNotes = []; fieldBefore = null; shaclReport = null; ruleTexts = new Map();
   datasets = []; datasetIndex = -1;
+  if (p.rdf?.ruleText) ruleTexts.set(p.rdf.rule, p.rdf.ruleText);
+  if (Array.isArray(p.rdf?.datasets)) {
+    for (const { index, text, name } of p.rdf.datasets) {
+      const ds = indexDataset(index, new File([text], name, { type: "text/turtle" }));
+      ds.view.focus = ds.view.selected = ds.order.find(s => !s.startsWith("_:")) || ds.order[0];
+      datasets.push(ds);
+    }
+    datasetIndex = datasets.length - 1;
+  } else if (p.rdf?.index?.triples) {
+    const ds = indexDataset(p.rdf.index, new File([p.rdf.instances], instancesName(name || "graph"), { type: "text/turtle" }));
+    ds.view.focus = ds.view.selected = ds.order.find(s => !s.startsWith("_:")) || ds.order[0];
+    datasets.push(ds);
+    datasetIndex = 0;
+  }
   fileName = name || ""; fileHandle = handle || null;
   dirty = false; unconfirmed = false; unsaved = false; keptLabel = ""; savedLabel = name ? `Opened ${name}` : "";
   imports = { key: null, status: "idle", entries: [], terms: new Map(), message: "" };
@@ -5084,7 +5161,7 @@ function loadProject(raw, name, handle) {
 /** The per-project variables, to keep while another project is shown. */
 function captureDoc() {
   return { docId, P, sel, focus, undoStack, redoStack, dirty, unconfirmed, unsaved, keptLabel, edits, fileHandle, fileName, savedLabel, importNotes, imports, importsGen, shaclReport,
-    datasets, datasetIndex, ruleTexts };
+    datasets, datasetIndex, ruleTexts, graphViewMode: P.rdf ? mainView : null };
 }
 function resetViewCaches() {
   nodeSizes = {}; nodeIndex = {}; visibleKeys = new Set(); nsCache = { key: null, ns: null }; drag = null;
@@ -5115,6 +5192,7 @@ function setDocGlobals(d) {
 function enterDoc(i) {
   active = i;
   setDocGlobals(docs[i]);
+  if (docs[i].graphViewMode) mainView = docs[i].graphViewMode;
   fieldBefore = null;
   resetViewCaches();
   render();
@@ -5172,7 +5250,10 @@ function stem(name) { return name.replace(/\.[^./\\]+$/, "") || name; }
 function openDoc(raw, name, handle, restored, { keepBlank = false } = {}) {
   normalize(raw);  // throws before any tab changes when the project is invalid
   if (active >= 0) leaveDoc();
-  if (!keepBlank && active >= 0 && isBlankDoc(docs[active])) docs[active] = {};  // a new object: work pending for the blank tab is dropped
+  if (!keepBlank && active >= 0 && isBlankDoc(docs[active])) {
+    dropReasoning(docs[active].docId);
+    docs[active] = {};  // a new object: work pending for the blank tab is dropped
+  }
   else { docs.push({}); active = docs.length - 1; }
   docId = null;  // loading gives a new id and must not remove another project's draft
   loadProject(raw, name, handle);
@@ -5185,6 +5266,8 @@ function openDoc(raw, name, handle, restored, { keepBlank = false } = {}) {
     if (restored.savedLabel) savedLabel = restored.savedLabel;
     renderSaveStatus();
     const id = docId;
+    // A JSON file carries its own index. Browser drafts restore the newer IndexedDB copy.
+    if (P.rdf) { datasets = []; datasetIndex = -1; }
     datasetsRestoring.set(id, restoreDatasets(id).catch(() => {}).finally(() => datasetsRestoring.delete(id)));
     restoreRules(docId);
   }
@@ -5198,6 +5281,7 @@ function closeDoc(i) {
     ? `Close ${docLabel(d)} and discard its changes? They are not exported to a file, and closing also removes them from the browser.`
     : `${docLabel(d)} was downloaded, but the browser cannot confirm that the file was saved. Close it anyway?`)) return;
   removeDraft(d.docId);
+  dropReasoning(d.docId);
   if (i !== active) {
     docs.splice(i, 1);
     if (i < active) active--;
@@ -5220,26 +5304,50 @@ async function tabOfHandle(handle) {
   return -1;
 }
 
+const TAB_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6a9 3 0 1 0 18 0a9 3 0 1 0 -18 0M3 6v12a9 3 0 0 0 18 0V6M3 12a9 3 0 0 0 18 0"/></svg>';
 function renderTabs() {
   const strip = $("tabs");
   if (!strip || active < 0) return;
   strip.replaceChildren(...docs.map((_, i) => {
-    const d = docAt(i);
+    const d = docAt(i), mark = tabMark(d);
+    const icon = h("span", { class: "tab-icon", "aria-hidden": "true" });
+    icon.innerHTML = TAB_ICON;
     return h("div", { class: `tab${i === active ? " active" : ""}`, role: "tab", "aria-selected": String(i === active), "data-tab": i,
-      title: d.fileName || "Not saved yet", onclick: () => switchTo(i) },
+      tabindex: i === active ? "0" : "-1",
+      title: [d.fileName || "Not saved yet", mark?.getAttribute("title")].filter(Boolean).join(" · "),
+      onclick: () => switchTo(i),
+      onkeydown: (ev) => {
+        if (ev.target !== ev.currentTarget) return;
+        if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); switchTo(i); strip.querySelector(".tab.active")?.focus(); return; }
+        const step = { ArrowRight: 1, ArrowLeft: -1 }[ev.key];
+        if (!step) return;
+        ev.preventDefault();
+        const tabs = [...strip.querySelectorAll(".tab")];
+        tabs[(i + step + tabs.length) % tabs.length]?.focus();
+      } },
+    icon,
     h("span", { class: "tab-name", text: docLabel(d) }),
-    tabMark(d),
+    reasoningMark(d.docId),
+    mark,
     h("button", { type: "button", class: "tab-close", "aria-label": `Close ${docLabel(d)}`, title: "Close",
-      onclick: (ev) => { ev.stopPropagation(); closeDoc(i); } }, "×"));
+      onclick: (ev) => { ev.stopPropagation(); closeDoc(i); } }, glyph(GLYPH_CLOSE, 12)));
   }), h("button", { type: "button", class: "tab-add", id: "tab-add", "aria-label": "New tab", title: "New ontology or open a file",
-    onclick: (ev) => toggleTabMenu(ev.currentTarget) }, "+"));
+    onclick: (ev) => toggleTabMenu(ev.currentTarget) }, glyph(GLYPH_PLUS)));
+  // A crowded strip scrolls; the active tab stays in view.
+  const tab = strip.querySelector(".tab.active");
+  if (tab && strip.scrollWidth > strip.clientWidth) {
+    const left = tab.offsetLeft, right = left + tab.offsetWidth;
+    if (!tab.nextElementSibling?.classList.contains("tab")) strip.scrollLeft = strip.scrollWidth;  // the last tab: also New tab
+    else if (left < strip.scrollLeft) strip.scrollLeft = left;
+    else if (right > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = right - strip.clientWidth;
+  }
 }
 /** A filled dot: unsaved changes; a ring: saved in the browser, but in no file. */
 function tabMark(d) {
-  if (d.unsaved) return h("span", { class: "tab-dirty", "aria-label": "unsaved changes", title: "Unsaved changes (Save keeps them in the browser)" });
+  if (d.unsaved) return h("span", { class: "tab-dirty", role: "img", "aria-label": "unsaved changes", title: "Unsaved changes (Save keeps them in the browser)" });
   if (!docDirty(d)) return null;
   const changed = d.dirty || d.datasets?.some((ds) => ds.dirty || draftSummary(ds).pending > 0);
-  return h("span", { class: `tab-dirty ${changed ? "unexported" : "unconfirmed"}`, "aria-label": changed ? "not exported" : "download not confirmed",
+  return h("span", { class: `tab-dirty ${changed ? "unexported" : "unconfirmed"}`, role: "img", "aria-label": changed ? "not exported" : "download not confirmed",
     title: d.dirty ? "Saved in the browser, not exported to a file"
       : changed ? "Instance data edited since the last export, or edits not applied"
         : "Downloaded, but the browser cannot confirm that the file was saved" });
@@ -5265,7 +5373,7 @@ async function openFile() {
     try {
       const [handle] = await window.showOpenFilePicker({ types: [
         { description: "Ontology JSON", accept: { "application/json": [".json"] } },
-        { description: "RDF / OWL (import)", accept: { "text/turtle": [".ttl", ".owl", ".rdf", ".xml", ".nt", ".n3", ".jsonld"] } },
+        { description: "RDF / OWL (import)", accept: { "text/turtle": [".ttl", ".trig", ".owl", ".rdf", ".xml", ".nt", ".n3", ".jsonld"] } },
       ] });
       const open = await tabOfHandle(handle);
       if (open >= 0) { switchTo(open); toast(`${handle.name} is already open.`); return; }
@@ -5276,10 +5384,98 @@ async function openFile() {
     $("file-input").click();
   }
 }
-const RDF_EXT = /\.(ttl|owl|rdf|xml|nt|n3|jsonld)$/i;
+const RDF_EXT = /\.(ttl|owl|rdf|xml|nt|n3|jsonld|trig)$/i;
+const RDF_EXT_LIST = ".ttl, .trig, .nt, .n3, .jsonld, .rdf, .owl, .xml";
+const RDF_ACCEPT = ".ttl,.trig,.nt,.n3,.jsonld,.rdf,.owl,.xml";
 let importNotes = [];   // triples the server could not map when importing TTL/OWL
 
+// ---- TriG input (#68)
+
+/**
+ * Turn a .trig file into a Turtle working copy of the graphs the user picks.
+ * Any other file comes back unchanged. Resolves to null when the user cancels;
+ * throws when the server is missing or rejects the file.
+ */
+async function trigToTurtle(file, preserve = false) {
+  if (!TrigImport.isTrig(file.name)) return file;
+  if (location.protocol === "file:") throw new Error("Reading TriG needs the local server:\n  uv run python scripts/gui-server.py");
+  if (file.size > 9.5 * 1024 * 1024) throw new Error(`${file.name} is larger than the 10 MB the local server accepts.`);
+  const bytes = await file.arrayBuffer();
+  const post = async (query) => {
+    let res;
+    try {
+      res = await fetch(`api/trig${query ? "?" + query : ""}`, {
+        method: "POST", headers: { "Content-Type": "application/trig", ...(preserve ? { "X-Loom-Graphs": "1" } : {}), ...API_HEADERS }, body: bytes,
+      });
+    } catch (e) { throw new Error(`Could not reach the generator server (${e.message}).`); }
+    let data = {};
+    try { data = await res.json(); } catch { /* not JSON */ }
+    if (!res.ok) throw new Error(`Could not read ${file.name}: ${data.error || "HTTP " + res.status}`);
+    return data;
+  };
+  const graphs = TrigImport.parseGraphs(await post(""));
+  const picked = await pickTrigGraphs(file.name, graphs, preserve);
+  if (!picked) return null;
+  const result = await post(TrigImport.selectQuery(picked));
+  if (preserve) return result.store;
+  const turtle = TrigImport.parseTurtle(result);
+  return new File([turtle], TrigImport.turtleName(file.name), { type: "text/turtle" });
+}
+
+/** Ask which graphs of a TriG file to use. Resolves to their indices, or null on cancel. */
+function pickTrigGraphs(name, graphs, preserve) {
+  return new Promise((resolve) => {
+    let result = null;
+    const n = (v) => h("td", { class: "num", text: v.toLocaleString() });
+    const boxes = graphs.map((g) => h("input", { type: "checkbox", checked: true, value: String(g.index),
+      "aria-label": `Use ${TrigImport.graphLabel(g)}`, onchange: () => update() }));
+    const confirm = h("button", { type: "submit", id: "trig-confirm", class: "btn primary", text: "Open selected graphs" });
+    const status = h("div", { class: "help", id: "trig-picker-status", "aria-live": "polite" });
+    const update = () => {
+      const count = boxes.filter((b) => b.checked).length;
+      confirm.disabled = !count;
+      status.textContent = count ? `${count} of ${plural(graphs.length, "graph")} selected.` : "Select at least one graph.";
+    };
+    const dialog = h("dialog", { id: "trig-picker", class: "property-dialog", "aria-labelledby": "trig-picker-title", "aria-describedby": "trig-picker-desc" },
+      h("form", { onsubmit: (ev) => {
+        ev.preventDefault();
+        const chosen = boxes.filter((b) => b.checked).map((b) => Number(b.value));
+        if (!chosen.length) return;
+        result = chosen;
+        dialog.close();
+      } },
+      h("h2", { id: "trig-picker-title", text: `Choose graphs from ${name}` }),
+      h("p", { id: "trig-picker-desc", class: "help", text: preserve === "drop" ? "Choose source graphs, then choose how to import them." : preserve ? "Selected graphs keep their names and statements." : "The selected graphs are merged into one Turtle working copy. "
+        + "Graph boundaries and graph names are lost: every statement then belongs to the same graph." }),
+      h("div", { class: "trig-graphs" }, h("table", { class: "import-parts" },
+        h("caption", { class: "sr-only", text: `Graphs in ${name}` }),
+        h("thead", {}, h("tr", {}, h("th", { scope: "col", text: "Graph" }), h("th", { scope: "col", class: "num", text: "Ontology" }),
+          h("th", { scope: "col", class: "num", text: "Shapes" }), h("th", { scope: "col", class: "num", text: "Instances" }),
+          h("th", { scope: "col", class: "num", text: "Total" }))),
+        h("tbody", {}, graphs.map((g, i) => h("tr", {},
+          h("th", { scope: "row" }, h("label", { class: "import-part" }, boxes[i],
+            h("span", { class: g.name ? "mono" : "", text: TrigImport.graphLabel(g) }))),
+          n(g.ontology), n(g.shapes), n(g.instances), n(g.total)))))),
+      status,
+      h("div", { class: "property-dialog-actions" },
+        h("button", { type: "button", class: "btn", text: "Cancel", onclick: () => dialog.close() }), confirm)));
+    dialog.addEventListener("close", () => { dialog.remove(); resolve(result); }, { once: true });
+    update();
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
 function readFile(file, handle) {
+  if (TrigImport.isTrig(file.name)) {
+    trigToTurtle(file, true).then(async store => {
+      if (!store) return;
+      const data = await graphRequest("project", { store });
+      data.store = store;
+      importPreview(file.name, data);
+    }).catch(e => toast(e.message, true));
+    return;
+  }
   if (RDF_EXT.test(file.name)) { importRdf(file); return; }
   file.text().then((text) => {
     if (!handle && docs.some((_, i) => docAt(i).fileName === file.name)) toast(`Another tab also has ${file.name} open.`);
@@ -5326,14 +5522,14 @@ const instancesName = (name) => name.replace(RDF_EXT, "") + ".instances.ttl";
 /** Show what a mixed RDF file contains and where each part goes. */
 function importPreview(name, data) {
   const c = data.counts;
-  const withInstances = h("input", { type: "checkbox", id: "import-instances", checked: c.instances > 0, disabled: !c.instances });
+  const withInstances = h("input", { type: "checkbox", id: "import-instances", checked: c.instances > 0, disabled: !c.instances || Boolean(data.store) });
   const row = (label, n, where, control) => h("tr", {},
     h("th", { scope: "row" }, control ? h("label", { class: "import-part" }, control, h("span", { text: label })) : label),
     h("td", { class: "num", text: n.toLocaleString() }), h("td", { text: where }));
   const listed = (title, lines, total, help) => total ? h("details", { class: "import-list" },
     h("summary", { text: `${title} (${total.toLocaleString()})` }), h("div", { class: "help", text: help }),
     h("pre", { class: "mono small", text: lines.join("\n") + (total > lines.length ? `\n… and ${(total - lines.length).toLocaleString()} more` : "") })) : "";
-  const lost = c.unassigned + c.loss;
+  const lost = data.store ? 0 : c.unassigned + c.loss;
   const dialog = formDialog(`Import ${name}`, [
     h("table", { class: "import-parts" },
       h("thead", {}, h("tr", {}, h("th", { text: "Part" }), h("th", { class: "num", text: "Statements" }), h("th", { text: "Goes to" }))),
@@ -5342,14 +5538,14 @@ function importPreview(name, data) {
         row("Shapes · SHACL", c.shapes, c.shapes ? "the project's Shapes view, editable" : "—"),
         c.rules ? row("Shapes · SHACL, not editable", c.rules, `a bound rule file, ${unsupportedRulesName(name)}: used in validation, read-only`) : "",
         row("Instance data · ABox", c.instances, c.instances ? `a dataset of the project, ${instancesName(name)}` : "—", withInstances),
-        row("Unassigned", c.unassigned, c.unassigned ? "not imported" : "—"))),
+        row("Unassigned", c.unassigned, c.unassigned ? (data.store ? "kept in source graphs" : "not imported") : "—"))),
     lost ? h("div", { class: "notice import-loss", role: "note", text: `Possible export loss: ${plural(lost, "statement")} of this file will not be in any export` +
       (c.loss ? `, ${c.loss.toLocaleString()} of them because the project writes them differently.` : ".") }) : "",
-    listed("Unassigned statements", data.unassigned, c.unassigned,
+    listed("Unassigned statements", data.unassigned, data.store ? 0 : c.unassigned,
       "Neither the project nor the instance data can hold these statements: they are not imported."),
-    listed("Imported, but written differently", data.loss, c.loss,
+    listed("Imported, but written differently", data.loss, data.store ? 0 : c.loss,
       "The project holds these statements, but its export does not reproduce them as written."),
-    h("div", { class: "help", text: "Ontology, shapes and instance data are exported to separate files; Export ▸ Combined writes them to one." }),
+    h("div", { class: "help", text: data.store ? "TriG export preserves graph membership." : "Ontology, shapes and instance data are exported to separate files; Export ▸ Combined writes them to one." }),
   ], "Import", () => { finishImport(name, data, withInstances.checked); return ""; });
   dialog.id = "import-preview";
 }
@@ -5357,6 +5553,16 @@ function importPreview(name, data) {
 const unsupportedRulesName = (name) => name.replace(RDF_EXT, "") + ".unsupported-shacl.ttl";
 
 async function finishImport(name, data, withInstances) {
+  if (data.store) {
+    const view = graphView(data.store, data, {}, name);
+    openDoc(serialize(view.project), name.replace(RDF_EXT, ".json"), null);
+    ruleTexts = view.texts;
+    for (const [id, text] of ruleTexts) putRuleText(docId, id, text);
+    setDirty(true);
+    mainView = datasets.length ? "instances" : P.node_shapes.length && !P.classes.length ? "shapes" : "canvas";
+    render();
+    return;
+  }
   // The SHACL the shape sheets cannot hold runs as a bound rule file (#50).
   const rules = data.rules ? { id: newId(), name: unsupportedRulesName(name), format: "ttl", sha256: await sha256Hex(data.rules) } : null;
   // Saving must not overwrite the RDF source: start a new JSON file.
@@ -5393,81 +5599,250 @@ const XSD_NS = "http://www.w3.org/2001/XMLSchema#";
 
 let datasets = [];       // the active project's bound datasets
 let datasetIndex = -1;   // the active target among them
-let reasoning = null;    // the current run or result, scoped to the active inputs
-
 function currentDataset() { return datasets[datasetIndex]; }
-const inferredFor = (ds) => reasoning?.ds === ds ? reasoning : null;
 
-function clearStaleReasoning(ds) {
-  if (reasoning && (reasoning.ds !== ds || reasoning.revision !== ds.revision || reasoning.key !== projectKey())) {
-    reasoning = null;
+// ---- reasoning (#72)
+//
+// One run per project tab, keyed by the project id at launch. A run keeps its
+// scope: the ontology, and the dataset and revision it read, if any. Later
+// edits mark its results outdated. Closing or replacing the project drops the
+// run, so a late reply for it is ignored.
+
+const reasoningRuns = new Map();  // project id → its last run
+let reasoningDialog = null;        // { docId, dialog, result } while the dialog is open
+const reasoningOf = (id = docId) => reasoningRuns.get(id) || null;
+
+/** Whether the active project's run read inputs that have changed since. */
+function reasoningOutdated(run) {
+  if (run && !run.pending && !run.outdated && run.docId === docId) {
+    const detached = run.ds && !run.scope.temporary && !datasets.includes(run.ds);
+    run.outdated = Boolean(detached || run.ds?.revision !== run.revision || run.key !== projectKey());
+  }
+  return Boolean(run?.outdated);
+}
+function markReasoningOutdated() {
+  const run = reasoningOf();
+  if (run && !run.pending) run.outdated = true;
+}
+/** The active project's current results for this dataset, if any. */
+function inferredFor(ds) {
+  const run = reasoningOf();
+  return run && ds && run.ds === ds && !run.pending && !run.error && !reasoningOutdated(run) ? run : null;
+}
+function dropReasoning(id) {
+  reasoningRuns.delete(id);
+  if (reasoningDialog?.docId === id) reasoningDialog.dialog.close();
+}
+
+/** The state shown on the button and the tab: pending, error, conflict, outdated, done or none. */
+function reasoningState(run) {
+  if (!run) return "";
+  if (run.pending) return "pending";
+  if (run.outdated) return "outdated";
+  return run.error ? "error" : run.conflicts?.length || run.tbox?.unsatisfiable.length ? "conflict" : "done";
+}
+const REASONING_STATE_TEXT = { pending: "Reasoning running", outdated: "Reasoning results outdated",
+  error: "Reasoning failed", conflict: "Reasoning found conflicts", done: "Reasoning results" };
+
+function reasoningMark(id) {
+  const run = reasoningOf(id);
+  if (id === docId) reasoningOutdated(run);
+  const state = reasoningState(run);
+  return state ? h("span", { class: `tab-reasoning ${state}`, role: "img", "aria-label": REASONING_STATE_TEXT[state],
+    title: REASONING_STATE_TEXT[state] }) : null;
+}
+
+function renderReasoningStatus() {
+  const run = reasoningOf();
+  reasoningOutdated(run);
+  const state = reasoningState(run);
+  const label = docLabel({ docId, P, fileName, datasets });
+  const text = !state ? "Run reasoning" : state === "pending" ? "Reasoning…" : state === "error" ? "Reasoning failed" : "Reasoning results";
+  const name = `${!state ? "Run reasoning" : REASONING_STATE_TEXT[state]} for ${label}`;
+  const button = $("run-reasoning");
+  button.dataset.state = state;
+  button.setAttribute("aria-label", name);
+  button.title = name;
+  if ($("reasoning-label").textContent !== text) $("reasoning-label").textContent = text;
+  const status = $("reasoning-status");
+  const message = run ? (run.outdated ? `Outdated · ${run.message}` : run.message) : "";
+  if (status.textContent !== message) status.textContent = message;
+  status.classList.toggle("err", Boolean(run?.error));
+}
+
+/** The graphs the active project shows, by name; null for a project without named graphs. */
+function visibleGraphNames() {
+  const store = P.rdf?.store;
+  return store ? store.graphs.filter((g) => store.visible.includes(g.id)).map((g) => g.name || "Default graph") : null;
+}
+
+function reasoningResult(run) {
+  if (!run) return [];
+  const name = (iri) => compactIri(iri, run.ds || currentDataset());
+  const list = (title, rows, cls = "") => rows.length ? h("div", { class: `reasoning-group${cls}` },
+    h("span", { class: "section-title", text: `${title} ${rows.length}` }),
+    h("ul", { class: "reasoning-list" }, rows.slice(0, 50).map((r) => h("li", { class: "mono" }, r)),
+      rows.length > 50 ? h("li", { class: "muted", text: `+${rows.length - 50} more` }) : null)) : null;
+  const scope = !run.ds ? "TBox only" : run.scope.temporary ? "TBox + selected graphs’ instances"
+    : `TBox + ${run.dsName} · revision ${run.revision}`;
+  const tbox = run.tbox || { subclasses: [], equivalent: [], subproperties: [], unsatisfiable: [] };
+  return [
+    h("div", { class: "reasoning-run-head" },
+      h("span", { class: "section-title", text: "Last run" }),
+      run.outdated ? h("span", { class: "pill reasoning-outdated", text: "Outdated" }) : null),
+    h("div", { class: "muted small", text: scope }),
+    run.scope.temporary || run.outdated ? h("div", { class: "reasoning-graphs" },
+      run.scope.graphs.map(g => h("span", { class: "reasoning-graph", text: g.name || "Default graph" }))) : null,
+    h("div", { class: `reasoning-message${run.error ? " err" : ""}`, text: run.message }),
+    run.pending || run.error ? null : [
+      list("Conflicts", run.conflicts || [], " bad"),
+      list("Unsatisfiable classes", tbox.unsatisfiable.map(([c, a, b]) => a === b
+        ? `${name(c)} ⊑ ${name(a)}` : `${name(c)} ⊑ ${name(a)} ⊓ ${name(b)}, disjoint`), " bad"),
+      list("Subclasses", tbox.subclasses.map(([c, s]) => `${name(c)} ⊑ ${name(s)}`)),
+      list("Equivalent classes", tbox.equivalent.map(([a, b]) => `${name(a)} ≡ ${name(b)}`)),
+      list("Subproperties", tbox.subproperties.map(([p, q]) => `${name(p)} ⊑ ${name(q)}`)),
+    ],
+  ];
+}
+
+/** The shared entry: show the active project and the scope, then run on it alone. */
+function openReasoningDialog() {
+  if (reasoningDialog) return;
+  const id = docId, run = reasoningOf();
+  reasoningOutdated(run);
+  const ds = currentDataset()?.triples ? currentDataset() : null;
+  const graphs = visibleGraphNames();
+  const mode = h("select", { id: "reasoning-mode" },
+    h("option", { value: "tbox", text: "TBox only" }),
+    ds ? h("option", { value: "data", text: `TBox + ${ds.name}`, selected: !run || Boolean(run.ds) }) : null);
+  const result = h("div", { class: "reasoning-result", hidden: !run }, reasoningResult(run));
+  const submit = h("button", { type: "submit", class: "btn primary", text: run && !run.pending ? "Run again" : "Run", disabled: Boolean(run?.pending) });
+  const dialog = h("dialog", { class: "property-dialog reasoning-dialog", "aria-labelledby": "reasoning-title" });
+  dialog.append(h("form", { method: "dialog", onsubmit: (ev) => {
+    ev.preventDefault();
+    if (reasoningOf(id)?.pending || id !== docId) return;
+    dialog.close();
+    startReasoning(mode.value === "data" ? ds : null);
+  } },
+  h("h2", { id: "reasoning-title", text: "Run reasoning" }),
+  h("div", { class: "reasoning-scope" },
+    h("span", { class: "section-title", text: "Project" }),
+    h("strong", { class: "reasoning-project", text: docLabel({ docId, P, fileName, datasets }) }),
+    graphs ? [h("span", { class: "section-title", text: "Graphs" }),
+      h("div", { class: "reasoning-graphs" }, graphs.map((g) => h("span", { class: "reasoning-graph", text: g })))] : null,
+    h("label", { class: "section-title", for: "reasoning-mode", text: "OWL 2 RL" }), mode),
+  result,
+  h("div", { class: "property-dialog-actions" },
+    h("button", { type: "button", class: "btn", text: "Close", onclick: () => dialog.close() }), submit)));
+  dialog.addEventListener("close", () => { dialog.remove(); reasoningDialog = null; $("run-reasoning")?.focus(); }, { once: true });
+  reasoningDialog = { docId: id, dialog, result, submit };
+  document.body.append(dialog);
+  dialog.showModal();
+}
+function refreshReasoningDialog(id) {
+  if (reasoningDialog?.docId !== id) return;
+  const run = reasoningOf(id);
+  reasoningDialog.result.hidden = !run;
+  reasoningDialog.result.replaceChildren(...reasoningResult(run).flat(Infinity).filter(Boolean));
+  reasoningDialog.submit.disabled = Boolean(run?.pending);
+  reasoningDialog.submit.textContent = run && !run.pending ? "Run again" : "Run";
+}
+
+/** Show a change of the active project's run wherever it appears. */
+function showReasoning(id) {
+  if (inDocDepth) return;
+  renderTabs();
+  refreshReasoningDialog(id);
+  if (id !== docId || inDocDepth) return;
+  renderReasoningStatus();
+  if (mainView === "instances" && currentDataset()) {
+    renderInferredStatements(currentDataset());
+    renderInstanceGraph(currentDataset());
   }
 }
 
-function renderReasoningStatus(ds) {
-  $("run-reasoning").disabled = !ds?.triples || Boolean(reasoning?.pending);
-  const status = $("reasoning-status");
-  const message = reasoning?.message || "";
-  if (status.textContent !== message) status.textContent = message;
-  status.classList.toggle("err", Boolean(reasoning?.error));
+function reasoningSummary(data, ds) {
+  const t = data.tbox;
+  if (data.conflicts.length) return `${plural(data.conflicts.length, "conflict")} found`;
+  const count = Object.values(data.types).reduce((total, types) => total + types.length, 0);
+  const parts = [
+    count && `${count} inferred type ${count === 1 ? "assignment" : "assignments"}`,
+    data.links.length && `${data.links.length} inferred ${data.links.length === 1 ? "link" : "links"}`,
+    t.unsatisfiable.length && `${t.unsatisfiable.length} unsatisfiable ${t.unsatisfiable.length === 1 ? "class" : "classes"}`,
+    t.subclasses.length && plural(t.subclasses.length, "inferred subclass relation"),
+    t.equivalent.length && plural(t.equivalent.length, "inferred equivalence"),
+    t.subproperties.length && plural(t.subproperties.length, "inferred subproperty relation"),
+  ].filter(Boolean);
+  return parts.join(" · ") || (ds ? "No new types or links inferred." : "No new class or property relations inferred.");
 }
 
-async function runReasoning() {
-  const ds = currentDataset();
-  if (!ds?.triples || reasoning?.pending) return;
-  const run = { ds, revision: ds.revision, key: projectKey(), pending: true, message: "Running OWL 2 RL reasoning…" };
-  reasoning = run;
-  renderReasoningStatus(ds);
-  renderInferredStatements(ds);
-  renderInstanceGraph(ds);
+/** Reason over the active project's ontology, and ds when given. Only this project shows the result. */
+async function startReasoning(ds, projection, selection) {
+  const id = docId;
+  if (reasoningOf(id)?.pending) return;
+  const store = P.rdf?.store;
+  const graphs = selection ?? (store ? GraphQueries.scope(store, store.visible) : [{ id: "g0", name: "" }]);
+  const scope = { project: id, revision: projectRevision(), mode: ds ? "tbox_abox" : "tbox",
+    graphs: graphs.map(({ id, name }) => ({ id, name })), temporary: Boolean(projection),
+    dataset: ds && !projection ? { id: ds.id, name: ds.name, revision: ds.revision } : null };
+  const run = { id: newId(), scope, docId: id, ds, dsName: ds?.name, revision: ds?.revision, key: projectKey(),
+    pending: true, message: "Running OWL 2 RL reasoning…" };
+  reasoningRuns.set(id, run);
+  let body, useSource = false;
   try {
     if (location.protocol === "file:") {
       throw new Error("Start the local server with uv run python scripts/gui-server.py.");
     }
-    const project = serialize();
+    const project = serialize(projection ?? P);
     delete project.layout;
+    delete project.rdf;  // send only the projected ontology, never hidden graphs or duplicate ABox data
     const projectJson = new Blob([JSON.stringify(project)]);
     // Older saved datasets with blank nodes used IDs that the parser cannot
     // reproduce from the original file. Keep their explicit editor IDs.
-    const useSource = ds.file && !ds.edited && (ds.sourceBlankIds || !ds.order.some((id) => id.startsWith("_:")));
-    const turtle = useSource ? ds.file : datasetTurtle(ds, { forReasoning: true });
-    const res = await fetch("api/reason", {
-      method: "POST", headers: {
-        ...API_HEADERS, "X-Ontology-Project-Bytes": String(projectJson.size),
-        "X-Ontology-Blank-Nodes": useSource ? "source" : "labels",
-      },
-      body: new Blob([projectJson, turtle], { type: "application/octet-stream" }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-    const links = new Map();
-    const at = (id) => {
-      if (!links.has(id)) links.set(id, { links: [], incoming: [] });
-      return links.get(id);
-    };
-    for (const [s, p, o] of data.links) {
-      at(s).links.push([p, o]);
-      at(o).incoming.push([s, p]);
-    }
-    run.links = links;
-    run.types = new Map(Object.entries(data.types));
-    const count = [...run.types.values()].reduce((total, types) => total + types.length, 0);
-    const summaries = [];
-    if (count) summaries.push(`${count} inferred type ${count === 1 ? "assignment" : "assignments"}`);
-    if (data.links.length) summaries.push(`${data.links.length} inferred ${data.links.length === 1 ? "link" : "links"}`);
-    run.message = summaries.join(" · ") || "No new types or links inferred.";
+    useSource = Boolean(ds?.file && !ds.edited && (ds.sourceBlankIds || !ds.order.some((n) => n.startsWith("_:"))));
+    const turtle = !ds ? "" : useSource ? ds.file : datasetTurtle(ds, { forReasoning: true });
+    body = { projectJson, turtle };
   } catch (e) {
     run.error = true;
     run.message = `Reasoning failed. ${e.message}`;
   }
-  clearStaleReasoning(currentDataset());
-  if (reasoning !== run) return;
-  run.pending = false;
-  if (mainView === "instances") {
-    renderReasoningStatus(ds);
-    renderInferredStatements(ds);
-    renderInstanceGraph(ds);
+  showReasoning(id);
+  if (body) {
+    try {
+      const res = await fetch("api/reason", {
+        method: "POST", headers: {
+          ...API_HEADERS, "X-Ontology-Project-Bytes": String(body.projectJson.size),
+          "X-Ontology-Blank-Nodes": useSource ? "source" : "labels",
+        },
+        body: new Blob([body.projectJson, body.turtle], { type: "application/octet-stream" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      data.tbox ||= { subclasses: [], equivalent: [], subproperties: [], unsatisfiable: [] };
+      data.conflicts ||= [];
+      const links = new Map();
+      const at = (node) => {
+        if (!links.has(node)) links.set(node, { links: [], incoming: [] });
+        return links.get(node);
+      };
+      for (const [s, p, o] of data.links) {
+        at(s).links.push([p, o]);
+        at(o).incoming.push([s, p]);
+      }
+      run.links = links;
+      run.types = new Map(Object.entries(data.types));
+      run.tbox = data.tbox;
+      run.conflicts = data.conflicts;
+      run.message = reasoningSummary(data, ds);
+    } catch (e) {
+      run.error = true;
+      run.message = `Reasoning failed. ${e.message}`;
+    }
   }
+  run.pending = false;
+  if (reasoningOf(id) !== run) return;  // closed or replaced meanwhile
+  showReasoning(id);
+  if (id === docId && !reasoningDialog) toast(run.message, Boolean(run.error));
 }
 
 /** Split an RDFLib n3() literal into lexical form, datatype IRI and language. */
@@ -5922,20 +6297,27 @@ function layerY(level, li, lineCount) {
 
 function renderInstancesView() {
   const ds = currentDataset();
-  clearStaleReasoning(ds);
   const on = mainView === "instances";
+  renderReasoningStatus();
   $("instance-view").hidden = !on;
   $("instances-count").textContent = datasets.length ? String(datasets.length) : "";
   $("ontology-shortcuts").textContent = on ? "Drag to pan · Ctrl + wheel to zoom · double-click a card to focus, empty space to add · drag a card's dot to link" : "Ctrl+Z undo · Del delete · Esc deselect";
   if (!on) return;
   renderDatasetList();
-  renderReasoningStatus(ds);
   renderInstanceList(ds);
+  // The report first: the graph is fitted to the canvas area it leaves.
+  const report = ds && ds.report;
+  const reportShown = Boolean(report && !report.closed);
+  $("instance-report").replaceChildren(reportShown ? reportPanel(report) : "");
   renderInstanceGraph(ds);
+  if (ds && ds.view.reportShown !== reportShown) {
+    // The report opened or closed: re-fit only if the graph no longer fits the area above it.
+    const first = ds.view.reportShown === undefined;
+    ds.view.reportShown = reportShown;
+    if (!first && !graphFitsArea()) { ds.view.viewport = null; renderInstanceGraph(ds); }
+  }
   renderInstanceInspector(ds);
   renderDraftChip(ds);
-  const report = ds && ds.report;
-  $("instance-report").replaceChildren(report && !report.closed ? reportPanel(report) : "");
   requestAnimationFrame(placePanel);
   $("instance-report-btn").hidden = !(report && report.closed);
   const a = ds && datasetAlignment(ds);
@@ -5979,7 +6361,11 @@ function renderInstanceList(ds) {
   toggle.hidden = !marks || !marks.size;
   if (!marks) ds.view.problems = false;
   toggle.setAttribute("aria-pressed", String(Boolean(ds.view.problems)));
-  toggle.textContent = marks ? `${marks.size} with results` : "";
+  // Short on the chip; the full wording is the tooltip and accessible name.
+  const full = marks ? `${marks.size} with results: list only these instances` : "";
+  toggle.textContent = marks ? `${marks.size} ⚠\uFE0E` : "";
+  toggle.title = full;
+  toggle.setAttribute("aria-label", full);
   const shown = ds.view.problems ? ds.order.filter((id) => marks.has(id)) : ds.order;
   const matches = q ? shown.filter((id) => id.toLowerCase().includes(q) ||
     ds.nodes.get(id).types.some((t) => compactIri(t, ds).toLowerCase().includes(q))) : shown;
@@ -6011,6 +6397,14 @@ function renderInstanceList(ds) {
 function graphArea() {
   const r = $("instance-canvas").getBoundingClientRect();
   return { width: r.width, height: Math.max(120, r.height - $("instance-report").offsetHeight) };
+}
+/** Whether every card lies inside the part of the canvas that the report leaves visible. */
+function graphFitsArea() {
+  const c = $("instance-canvas").getBoundingClientRect(), bottom = c.top + graphArea().height;
+  return [...$("instance-world").querySelectorAll(".inode")].every((el) => {
+    const r = el.getBoundingClientRect();
+    return r.top >= c.top && r.bottom <= bottom && r.left >= c.left && r.right <= c.right;
+  });
 }
 function instanceViewport(ds) {
   if (!ds.view.viewport) {
@@ -6249,7 +6643,7 @@ function renderInstanceInspector(ds) {
     return ci >= 0 ? h("button", { type: "button", class: "btn small", text: `↗ View class ${compactIri(t, ds)}`, onclick: () => jumpToClass(ci) }) : null;
   });
   panel.replaceChildren(
-    h("div", { class: "insp-head" }, h("div", { class: `insp-kind individual${n.described ? "" : " ext"}`, text: `${kind} · ${ds.name}` }),
+    h("div", { class: "insp-head" }, h("div", { class: `insp-kind individual${n.described ? "" : " ext"}`, title: `${kind} · ${ds.name}`, text: `${kind} · ${ds.name}` }),
       h("div", { class: "insp-title", text: compactIri(id, ds) }),
       id.startsWith("_:") ? null : h("div", { class: "insp-sub mono iri", text: id })),
     h("div", { class: "insp-body" },
@@ -6385,6 +6779,8 @@ function expandNeighbours(id) {
 }
 /** Unbind a dataset from the project. Its history steps go with it. */
 function closeDataset(i) {
+  if (P.rdf && i === 0 && P.rdf.before.data.length)
+    return toast("Use the graph bar to hide project statements.", true);
   const ds = datasets[i];
   if (!ds) return;
   const pending = draftSummary(ds).pending;
@@ -6422,13 +6818,16 @@ function showInstanceError(message) {
   if (!dialog.open) dialog.showModal();
 }
 
-/** Parse a Turtle file on the server and bind it to the active project as the active dataset. */
+/** Parse a Turtle file (or the chosen graphs of a TriG file) on the server and bind it to the active project as the active dataset. */
 async function openInstanceData(file) {
   if (location.protocol === "file:") {
     showInstanceError("Opening instance data needs the local server. Start it with uv run python scripts/gui-server.py.");
     return;
   }
   const owner = docId;
+  // A TriG file opens as the Turtle union of the graphs the user picks.
+  try { file = await trigToTurtle(file); } catch (e) { showInstanceError(e.message); return false; }
+  if (!file || docId !== owner) return false;
   const mark = (name, start) => performance.measure(`abox-open-${name}`, { start });
   const t0 = performance.now();
   try {
@@ -6551,7 +6950,7 @@ function exportInstanceTtl() {
 // Statement-level changes are logged but not written yet (#33, layer 2).
 
 const APP_NAME = "Semantic Loom";
-const APP_VERSION = "0.4.1";  // kept equal to pyproject.toml by tests
+const APP_VERSION = "0.5.0";  // kept equal to pyproject.toml by tests
 const nowIso = () => new Date().toISOString();
 
 function logAction(ds, type, label, ops) {
@@ -7404,6 +7803,56 @@ function valueDatatype(ds, p) {
   return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
 }
 
+const WRITE_LOCK = "Apply or discard your edits first";
+/** Unapplied edits anywhere in the project: the write graph cannot change until they are applied or discarded. */
+function writeLocked() { return datasets.some((ds) => draftSummary(ds).pending || ds.newInstance); }
+let writeWasLocked = false;
+/** The lock shows on the graph panel and on the inspector's switch controls; update them when drafts appear or go. */
+function syncWriteLock() {
+  const now = writeLocked();
+  if (now === writeWasLocked) return;
+  writeWasLocked = now;
+  window.renderGraphPanel?.pendingChanged?.();
+  for (const b of document.querySelectorAll(".write-link, .write-switch")) {
+    b.setAttribute("aria-disabled", String(now));
+    b.title = now ? WRITE_LOCK : b.dataset.title;
+    if (!now) b.removeAttribute("aria-disabled");
+  }
+}
+/** "✎ Writes to ● graph ▾": where new edits of a multi-graph project go; opens the write picker. */
+function writeLine(info) {
+  const dot = h("span", { class: "gp-dot", style: `--c:${info.color}` });
+  const locked = writeLocked();
+  return h("div", { class: "write-line" },
+    h("button", { type: "button", class: "write-link", title: locked ? WRITE_LOCK : "Choose the graph that receives new edits",
+      "data-title": "Choose the graph that receives new edits", "aria-haspopup": "dialog",
+      "aria-disabled": locked ? "true" : null,
+      onclick: () => (writeLocked() ? toast(WRITE_LOCK, true) : window.renderGraphPanel.openWrite()) }, glyph("M4 20l5-1L21 7l-4-4L5 15zM14 6l4 4", 12), "Writes to ", dot,
+    cutName(info), glyph("M6 9l6 6 6-6", 12)));
+}
+/** A graph name as the chips show it: the short form, cut at its start; the full IRI is the tooltip. */
+function cutName(g) {
+  return h("span", { class: "gp-cut write-name", title: g.full }, h("bdi", { dir: "ltr", text: g.name }));
+}
+/** Beside Discard / Apply: the graph that Apply writes to. */
+function writeTo(info) {
+  return h("span", { class: "write-to muted small", title: `Apply writes to ${info.full}` }, "to ✎ ", cutName(info));
+}
+/** The graph that holds a statement while the write graph does not (removing it there would be refused). */
+function foreignHolder(id, r) {
+  const o = r.orig?.o, api = window.renderGraphPanel;
+  if (o == null || !api?.holders) return null;
+  const obj = typeof o === "string" ? o : { value: o.lexical, lang: o.lang, datatype: o.datatype };
+  const held = api.holders(id, r.orig.p, obj), w = api.writeInfo?.();
+  return w && held.length && !held.some((g) => g.id === w.id) ? held[0] : null;
+}
+function foreignMessage(holder, locked) {
+  return ["This statement is in ", h("span", { class: "gp-dot", style: `--c:${holder.color}` }), " ", cutName(holder), ". ",
+    h("button", { type: "button", class: "link-btn write-switch", title: locked ? WRITE_LOCK : holder.full, "data-title": holder.full, "aria-disabled": locked ? "true" : null,
+      onclick: async () => { if (writeLocked()) return toast(WRITE_LOCK, true); await window.renderGraphPanel.setWrite(holder.id); render(); } },
+    "Switch to ", cutName(holder)), " to remove it."];
+}
+
 /** The editable statement table of an instance. Inputs update the draft in place. */
 function statementEditor(ds, id) {
   const rows = draftRows(ds, id);
@@ -7411,6 +7860,7 @@ function statementEditor(ds, id) {
   const align = datasetAlignment(ds);
   const notInTbox = new Set(align.tboxEmpty ? [] : [...align.classesUndefined, ...align.predsUndefined].map(([iri]) => iri));
   const lines = [];
+  const graphs = window.renderGraphPanel?.writeInfo?.() || null;  // set when the project has more than one graph
   const status = h("div", { class: "draft-status small" });
   const applyBtn = h("button", { type: "button", class: "btn primary small editor-apply", onclick: () => applyDraft(ds, id) });
   const gateBox = h("div", {}, gatePanel(ds, id));
@@ -7421,8 +7871,9 @@ function statementEditor(ds, id) {
       const c = draft.changes.find((x) => x.r === line.r) || { ops: [] };
       const pending = Boolean(c.error || c.ops.length);
       line.tr.className = `erow${line.r.removed ? " removed" : ""}${c.error ? " has-error" : c.warning ? " has-warning" : pending ? " changed" : ""}`;
-      line.msg.textContent = c.error || c.warning || "";
-      line.msg.hidden = !line.msg.textContent;
+      if (line.foreign) line.msg.replaceChildren(...foreignMessage(line.foreign, writeLocked()));
+      else line.msg.textContent = c.error || c.warning || "";
+      line.msg.hidden = !line.msg.textContent && !line.foreign;
       line.msg.className = `erow-msg ${c.error ? "err" : "warn"}`;
       for (const [k, el] of Object.entries(line.inputs)) el.classList.toggle("invalid", Boolean(c.error && c.field === k));
     }
@@ -7439,6 +7890,7 @@ function statementEditor(ds, id) {
     scheduleAboxSave();
     renderInstanceGraph(ds);
     renderDraftChip(ds);
+    syncWriteLock();
   };
   const input = (r, key, attrs) => h("input", { ...attrs, value: r[key], "aria-label": attrs["aria-label"],
     oninput: (ev) => { keep(); r[key] = ev.target.value; refresh(); } });
@@ -7482,6 +7934,7 @@ function statementEditor(ds, id) {
       });
     }
     const msg = h("div", { class: "erow-msg", hidden: true });
+    const line = { r, msg, inputs };
     const tr = h("div", { class: "erow" },
       h("div", { class: "erow-p" }, pLabel ? h("span", { class: "mono", title: r.orig ? r.orig.p : RDF_TYPE, text: pLabel }) : inputs.p,
         r.orig && notInTbox.has(r.kind === "type" ? r.orig.o : r.orig.p)
@@ -7490,9 +7943,14 @@ function statementEditor(ds, id) {
       h("div", { class: `erow-v${inputs.lang ? " with-lang" : ""}` }, inputs.value, inputs.lang, tCell,
         h("button", { type: "button", class: "erow-x", "aria-label": r.removed ? `Keep ${pLabel || "row"}` : `Remove ${pLabel || "row"}`,
           title: r.removed ? "Keep" : "Remove", text: r.removed ? "↺" : "×",
-          onclick: () => { keep(); if (!r.orig) rows.splice(rows.indexOf(r), 1); else r.removed = !r.removed; renderInstanceInspector(ds); } })),
+          onclick: () => {
+            const holder = graphs && r.orig && !r.removed ? foreignHolder(id, r) : null;
+            if (holder) { line.foreign = holder; return refresh(); }  // not removable here: say so instead of drafting a removal
+            keep(); if (!r.orig) rows.splice(rows.indexOf(r), 1); else r.removed = !r.removed; renderInstanceInspector(ds);
+          } })),
       msg);
-    lines.push({ r, tr, msg, inputs });
+    lines.push(line);
+    line.tr = tr;
     return tr;
   });
   const add = (kind, label) => h("button", { type: "button", class: "btn small", text: label, onclick: () => {
@@ -7505,11 +7963,12 @@ function statementEditor(ds, id) {
   queueMicrotask(refresh);
   return h("div", { class: "section editor" },
     h("div", { class: "section-head" }, h("span", { class: "section-title", text: "Statements" }),
-      h("span", { class: "muted small", text: ds.name })),
+      graphs ? null : h("span", { class: "muted small", text: ds.name })),
+    graphs ? writeLine(graphs) : null,
     h("div", { class: "etable" }, body),
     rows.length ? null : h("div", { class: "empty", text: "None." }),
     h("div", { class: "editor-add" }, add("type", "+ Type"), add("literal", "+ Value"), add("link", "+ Link")),
-    h("div", { class: "editor-bar" }, status, h("div", { class: "editor-actions" }, discardBtn, applyBtn)),
+    h("div", { class: "editor-bar" }, status, h("div", { class: "editor-actions" }, graphs ? writeTo(graphs) : null, discardBtn, applyBtn)),
     gateBox);
 }
 
@@ -7902,7 +8361,9 @@ async function keepInBrowser() {
 
 /** Export ▸ Project · JSON: write the project file in place, or choose one (saveAs), or download it. */
 async function exportProject(saveAs) {
-  const text = JSON.stringify(serialize(), null, 2) + "\n";
+  let text;
+  try { text = JSON.stringify(P.rdf ? await graphJSON() : serialize(), null, 2) + "\n"; }
+  catch (e) { toast(e.message, true); return; }
   const suggested = fileName || `${P.metadata.defaultPrefix || "ontology"}.json`;
   const doc = docs[active], id = docId, before = edits;
   let handle = fileHandle, name, confirmed = true;
@@ -7960,7 +8421,11 @@ const TURTLE_PARTS = {
   all: { name: () => `${turtleStem()}.ttl`, done: "Exported the ontology and its shapes" },
   shapes: { name: () => `${turtleStem()}.shapes.ttl`, done: "Exported the shapes" },
   combined: { name: () => `${turtleStem()}.combined.ttl`, done: "Exported one file" },
+  // Ontology, shapes and every dataset as named graphs (#69); docs in scripts/trig_export.py.
+  trig: { name: () => `${turtleStem()}.trig`, done: "Exported TriG" },
 };
+/** The Turtle a combined or TriG export sends for a dataset: its file while unedited, else its graph. */
+const exportTurtle = (ds) => (ds.edited || !ds.file ? datasetTurtle(ds) : ds.file);
 
 /**
  * Export Turtle: the ontology, its shapes, both, or ("combined") both with the
@@ -7978,9 +8443,15 @@ async function exportTtl(part = ontologyPart()) {
     return;
   }
   if (part === "shapes" && !hasShapes()) { toast("This project has no shapes to export.", true); return; }
+  if (part === "trig" && P.rdf) {
+    try { return await graphDownload({ format: "trig" }); }
+    catch (e) { toast(e.message, true); return; }
+  }
+  if (part === "trig" && datasetsRestoring.has(docId)) { toast("Wait for this project's datasets to finish loading.", true); return; }
   const doc = docs[active], id = docId, before = edits, name = TURTLE_PARTS[part].name();
   const ds = part === "combined" ? currentDataset() : null;
-  const whole = part === "all" || part === "combined" || (part === "ontology" && !hasShapes());
+  const graphs = part === "trig" ? [...datasets] : [];
+  const whole = part === "all" || part === "combined" || part === "trig" || (part === "ontology" && !hasShapes());
   // The SHACL the Shapes view cannot hold goes wherever the shapes go (#34).
   const kept = part === "ontology" ? { texts: [], missing: [] } : keptShacl();
   const body = () => ({ ...serialize(), ...(kept.texts.length ? { kept_shacl: kept.texts } : {}) });
@@ -7989,10 +8460,20 @@ async function exportTtl(part = ontologyPart()) {
     if (part === "combined") {
       // Project JSON, then the dataset's Turtle bytes, as for reasoning.
       const project = new TextEncoder().encode(JSON.stringify(body()));
-      const turtle = ds ? (ds.edited || !ds.file ? datasetTurtle(ds) : ds.file) : "";
+      const turtle = ds ? exportTurtle(ds) : "";
       res = await fetch("api/combined", {
         method: "POST", body: new Blob([project, turtle]),
         headers: { "Content-Type": "application/octet-stream", "X-Ontology-Project-Bytes": String(project.length), ...API_HEADERS },
+      });
+    } else if (part === "trig") {
+      const project = body();
+      const sets = await Promise.all(graphs.map(async (d) => {
+        const turtle = exportTurtle(d);
+        return { name: d.name, turtle: typeof turtle === "string" ? turtle : await turtle.text() };
+      }));
+      res = await fetch("api/export-trig", {
+        method: "POST", headers: { "Content-Type": "application/json", ...API_HEADERS },
+        body: JSON.stringify({ project, datasets: sets }),
       });
     } else {
       res = await fetch(`api/ttl?part=${part}`, { method: "POST", headers: { "Content-Type": "application/json", ...API_HEADERS }, body: JSON.stringify(body()) });
@@ -8005,7 +8486,7 @@ async function exportTtl(part = ontologyPart()) {
       return;
     }
     const ttl = await res.text();
-    download(ttl, name, "text/turtle");
+    download(ttl, name, part === "trig" ? "application/trig" : "text/turtle");
     // A download: in a file, unless the browser's dialog was cancelled.
     const exported = { savedLabel: `Downloaded ${name} ${clock()}` };
     if (!whole) { /* part of the project: it stays unsaved */ } else if (doc === docs[active] && docId === id) {
@@ -8021,7 +8502,8 @@ async function exportTtl(part = ontologyPart()) {
     }
     let warnings = [];
     try { warnings = JSON.parse(res.headers.get("X-Ontology-Warnings") || "[]"); } catch { /* header missing */ }
-    const done = `${TURTLE_PARTS[part].done}${part === "combined" ? (ds ? `: ontology, shapes and ${ds.name}` : ": ontology and shapes; no dataset is bound") : ""}`;
+    const done = `${TURTLE_PARTS[part].done}${part === "combined" ? (ds ? `: ontology, shapes and ${ds.name}` : ": ontology and shapes; no dataset is bound")
+      : part === "trig" ? `: ontology, shapes and ${graphs.length} dataset${graphs.length === 1 ? "" : "s"} as named graphs` : ""}`;
     if (kept.missing.length) {
       toast(`${done}, without the SHACL of ${kept.missing.join(", ")}: this browser does not have the rule file. Click Bind file… under Rule files in the Shapes view.`, true);
       return { name, warnings, missingRules: kept.missing };
@@ -8164,7 +8646,7 @@ $("save-btn").onclick = () => keepInBrowser();
 function prepareMenu(menu) {
   const ds = currentDataset();
   if (menu.id === "open-menu") {
-    $("open-instance-sub").textContent = `Turtle bound to ${docLabel(captureDoc())}, shown in ABox`;
+    $("open-instance-sub").textContent = `Turtle or TriG bound to ${docLabel(captureDoc())}, shown in ABox`;
     return $("open-btn");
   }
   $("project-json-file").textContent = fileName && /\.json$/i.test(fileName) ? fileName : `${P.metadata.defaultPrefix || "ontology"}.json`;
@@ -8176,6 +8658,8 @@ function prepareMenu(menu) {
   $("shapes-ttl-file").textContent = hasShapes() ? TURTLE_PARTS.shapes.name() : "no shapes";
   $("combined-ttl-file").textContent = TURTLE_PARTS.combined.name();
   $("combined-ttl-sub").textContent = ds ? "Ontology, shapes and the active dataset" : "Ontology and shapes; no dataset bound";
+  $("trig-file").textContent = TURTLE_PARTS.trig.name();
+  $("trig-sub").textContent = `Named graphs: ontology, shapes${datasets.length ? ` and ${datasets.length} dataset${datasets.length === 1 ? "" : "s"}` : "; no dataset bound"}`;
   $("shapes-export-toggle").setAttribute("aria-checked", String(separate));
   $("export-instance-btn").disabled = !ds;
   $("export-instance-file").textContent = ds ? ds.name : "no dataset bound";
@@ -8232,6 +8716,7 @@ $("project-json-btn").onclick = menuAction((ev) => exportProject(ev.shiftKey));
 $("ttl-btn").onclick = menuAction(() => exportTtl());
 $("shapes-ttl-btn").onclick = menuAction(() => exportTtl("shapes"));
 $("combined-ttl-btn").onclick = menuAction(() => exportTtl("combined"));
+$("trig-btn").onclick = menuAction(() => exportTtl("trig"));
 $("shapes-export-toggle").onclick = () => {
   const separate = P.shapes_export !== "separate";
   mutate(() => { P.shapes_export = separate ? "separate" : "ontology"; });
@@ -8244,7 +8729,7 @@ $("new-instance-btn").onclick = () => startNewInstance();
 $("instance-empty-new").onclick = () => startNewInstance();
 $("instance-empty-btn").onclick = () => $("instance-file-input").click();
 $("view-instances").onclick = () => setMainView("instances");
-$("run-reasoning").onclick = runReasoning;
+$("run-reasoning").onclick = openReasoningDialog;
 $("instance-search").oninput = (ev) => {
   const ds = currentDataset();
   if (!ds) return;
@@ -8271,6 +8756,7 @@ $("rules-file-input").onchange = (ev) => {
   if (file) bindRuleFile(file, replace);
 };
 $("instance-validate").onclick = () => runDatasetValidation();
+$("instance-more").onclick = toggleMoreMenu;
 $("instance-report-btn").onclick = () => { const ds = currentDataset(); if (ds && ds.report) { ds.report.closed = false; render(); } };
 $("instance-problems").onclick = () => {
   const ds = currentDataset();
@@ -8286,7 +8772,8 @@ $("instance-file-input").onchange = (ev) => {
 };
 $("instance-prev").onclick = () => pageInstanceSubjects(-1);
 $("instance-next").onclick = () => pageInstanceSubjects(1);
-$("ontology-btn").onclick = () => select(null);
+// Ontology settings show in the TBox inspector, which the ABox view covers.
+$("ontology-btn").onclick = () => { if (mainView === "instances") mainView = "canvas"; select(null); };
 $("view-canvas").onclick = () => setMainView("canvas");
 $("view-shapes").onclick = () => setMainView("shapes");
 $("file-input").onchange = (ev) => { const f = ev.target.files[0]; if (f) readFile(f, null); ev.target.value = ""; };
@@ -8376,13 +8863,131 @@ document.addEventListener("keydown", (ev) => {
 });
 
 window.addEventListener("dragover", (ev) => ev.preventDefault());
+/** A page drop always starts with the source, never the active editor's import policy. */
+async function dropRdf(file) {
+  const owner = docId, view = mainView;
+  const trig = TrigImport.isTrig(file.name);
+  let source;
+  if (location.protocol === "file:") throw new Error("Importing RDF needs the local server. Start it with uv run python scripts/gui-server.py.");
+  if (trig) {
+    source = await trigToTurtle(file, "drop");
+  } else {
+    const format = file.name.split(".").pop().toLowerCase();
+    const res = await fetch(`api/import?mode=drop&format=${encodeURIComponent(format)}`,
+      { method: "POST", headers: API_HEADERS, body: file });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Could not read RDF.");
+    source = data.store;
+  }
+  if (!source || owner !== docId) return;
+  const counts = await graphRequest("preview", { store: source });
+  if (owner !== docId) return;
+  const choice = await dropChoice(file.name, counts, view, trig);
+  if (!choice || owner !== docId) return;
+  const base = proposalBase();
+  const check = () => {
+    if (owner !== docId || proposalBase() !== base) throw new Error("Project changed. Drop the file again.");
+  };
+  if (choice.mode === "project") {
+    const result = await graphRequest("project", { store: source });
+    check();
+    return finishImport(file.name, { ...result, store: source }, true);
+  }
+  const instances = choice.mode === "instances";
+  if (instances && !P.rdf) {
+    // Keep an unmodified Turtle dataset byte-for-byte, as Open instance data does.
+    if (!counts.ontology && !counts.shapes && /\.ttl$/i.test(file.name)) return openInstanceData(file);
+    const { text } = await graphRequest("instances", { store: source });
+    check();
+    return openInstanceData(new File([text], instancesName(file.name), { type: "text/turtle" }));
+  }
+
+  const ready = () => {
+    check();
+    if (datasetsRestoring.has(owner) || datasets.some(ds => ds.gate?.phase === "checking" || draftSummary(ds).pending || ds.newInstance))
+      throw new Error("Finish pending dataset edits and checks before importing.");
+  };
+  ready();
+  let store;
+  if (!P.rdf && isBlankDoc(captureDoc())) {
+    // The start tab's placeholder ontology is not a source graph.
+    store = { graphs: [{ id: "g0", name: "", triples: [] }], visible: ["g0"], write: "g0", prefixes: {} };
+  } else if (!P.rdf && datasets.length > 1) {
+    const kept = keptShacl();
+    if (kept.missing.length) throw new Error("Restore missing rule files before importing.");
+    store = (await graphRequest("from_datasets", { project: { ...serialize(), kept_shacl: kept.texts },
+      datasets: datasets.map(ds => ({ name: ds.name, turtle: datasetTurtle(ds) })) })).store;
+  } else store = await graphState(active);
+  ready();
+  let target = choice.target;
+  if (choice.name) {
+    target = newId();
+    store = GraphQueries.edit(store, [{ op: "create_graph", id: target, name: `<${choice.name}>` }]);
+  }
+  const result = await graphRequest("add", { store, source, target, instances_only: instances,
+    ontology: P.metadata.ontoIRI });
+  ready();
+  const next = graphView(result.store, result, P, fileName);
+  pushHistory(graphHistory());
+  showGraphs(next);
+  if (instances) mainView = "instances";
+  render();
+}
+
+function dropChoice(name, counts, view, trig) {
+  return new Promise(resolve => {
+    const project = docLabel(captureDoc());
+    const preferData = view === "instances" && counts.instances > 0;
+    const radio = (value, label, checked, disabled = false) => h("label", { class: "schema-choice" },
+      h("input", { type: "radio", name: "drop-mode", value, checked, disabled, onchange: update }),
+      h("span", { text: label }));
+    const graphs = P.rdf?.store.graphs ?? [{ id: "g0", name: "" }];
+    const target = h("select", { id: "drop-target", "aria-label": "Target graph", onchange: update },
+      graphs.map(g => h("option", { value: g.id, selected: g.id === P.rdf?.store.write, text: g.name || "Default graph" })),
+      h("option", { value: "", text: "+ New graph…" }));
+    const iri = h("input", { id: "drop-iri", placeholder: "Graph IRI", "aria-label": "Graph IRI" });
+    const destination = h("div", { class: "drop-destination" }, h("label", { for: "drop-target", text: "Target graph" }), target, iri);
+    const hint = h("div", { class: "help" });
+    const row = (label, n) => h("tr", {}, h("th", { scope: "row", text: label }), h("td", { class: "num", text: n.toLocaleString() }));
+    let choice = null;
+    const dialog = formDialog(`Import ${name}`, [
+      h("table", { class: "import-parts" }, h("tbody", {},
+        row("Ontology · TBox", counts.ontology), row("Shapes · SHACL", counts.shapes), row("Instance data · ABox", counts.instances))),
+      h("div", { class: "schema-choices", role: "radiogroup", "aria-label": "Import as" },
+        radio("project", "Open as new project", !preferData),
+        radio("add", "Add to current project", false),
+        radio("instances", "Import instance data only", preferData, !counts.instances)),
+      destination, hint,
+    ], "Import", () => {
+      const mode = selected();
+      const graphName = iri.hidden ? "" : iri.value.trim();
+      if (!iri.hidden) {
+        if (!/^[a-z][a-z0-9+.-]*:[^\s<>"{}|^`\\]+$/i.test(graphName)) return "Enter an absolute graph IRI.";
+        if (graphs.some(g => g.name === graphName)) return "That graph already exists. Select it from the list.";
+      }
+      choice = { mode, target: target.value, name: graphName };
+      return "";
+    });
+    dialog.id = "drop-import";
+    const selected = () => dialog.querySelector("input:checked").value;
+    function update() {
+      const mode = selected();
+      destination.hidden = mode === "project" || (mode === "instances" && !P.rdf);
+      iri.hidden = destination.hidden || Boolean(target.value);
+      hint.textContent = mode === "project" ? (trig ? "Keep selected graphs separate." : "") :
+        destination.hidden ? `New dataset in ${project}` :
+        trig ? `Merge selected ${mode === "instances" ? "instances" : "graphs"} into one graph in ${project}` : project;
+    }
+    update();
+    dialog.addEventListener("close", () => resolve(choice), { once: true });
+  });
+}
+
 window.addEventListener("drop", (ev) => {
   ev.preventDefault();
   const f = ev.dataTransfer.files[0];
-  if (!f) return;
-  // In the ABox view a Turtle file is instance data for the active project,
-  // as with Open ▸ Open instance data; other files open as projects.
-  if (mainView === "instances" && /\.ttl$/i.test(f.name)) openInstanceData(f);
+  if (!f || document.querySelector("dialog[open]")) return;
+  if (RDF_EXT.test(f.name)) dropRdf(f).catch(e => toast(e.message, true));
   else readFile(f, null);
 });
 window.addEventListener("beforeunload", (ev) => {
@@ -8495,6 +9100,153 @@ function start() {
 //     confirm, as with manual ontology edits.
 
 class ToolError extends Error {}
+// ---- RDF datasets. The table editor is a projection; the store owns graph membership.
+// Comparing two editor snapshots avoids reconstructing unsupported statements from rows.
+async function graphRequest(action, payload) {
+  const res = await fetch("api/graphs", { method: "POST", headers: { "Content-Type": "application/json", ...API_HEADERS },
+    body: JSON.stringify({ action, ...payload }) });
+  const result = await res.json();
+  if (!res.ok) throw new ToolError(result.error || "Graph operation failed.");
+  return result;
+}
+function graphSnapshot(project = P, list = datasets) {
+  const { rdf, layout, ...rows } = serialize(project);
+  return { project: rows, data: list.map(ds => datasetTurtle(ds)) };
+}
+async function graphState(tab) {
+  const d = docAt(tab);
+  if (datasetsRestoring.has(d.docId)) throw new ToolError("Wait for the project's datasets to load.");
+  if (d.datasets.some(ds => ds.gate?.phase === "checking")) throw new ToolError("Wait for the instance check to finish.");
+  const after = inDoc(tab, () => graphSnapshot());
+  const rdf = d.P.rdf;
+  if (!rdf) return (await graphRequest("init", { after })).store;
+  if (JSON.stringify(rdf.before) === JSON.stringify(after)) return rdf.store;
+  const { store } = await graphRequest("sync", { store: rdf.store, before: rdf.before, after, write: rdf.store.write });
+  return store;
+}
+async function graphJSON() {
+  const id = docId, base = proposalBase(), out = serialize(), after = graphSnapshot();
+  const names = datasets.map(ds => ds.name);
+  const store = await graphState(active);
+  const copies = await Promise.all(after.data.map(async (text, i) => {
+    const name = names[i];
+    const res = await fetch("api/instance-data", { method: "POST", headers: API_HEADERS, body: text });
+    const index = await res.json();
+    if (!res.ok) throw new ToolError(index.error);
+    return { text, name, index };
+  }));
+  if (id !== docId || proposalBase() !== base) throw new ToolError("Project changed. Retry export.");
+  out.rdf = { store, before: after, datasets: copies, rule: P.rdf.rule, ruleText: ruleTexts.get(P.rdf.rule) };
+  return out;
+}
+function graphView(store, view, old, filename) {
+  const project = normalize({ ...view.project, shapes_export: "separate", layout: old.layout,
+    bound_rules: (old.bound_rules || []).filter(r => r.id !== old.rdf?.rule) });
+  const list = [];
+  if (view.index?.triples) {
+    const ds = indexDataset(view.index, new File([view.instances], instancesName(filename || "graph"), { type: "text/turtle" }));
+    ds.view.focus = ds.view.selected = ds.order.find(s => !s.startsWith("_:")) || ds.order[0];
+    list.push(ds);
+  }
+  const texts = new Map();
+  if (view.rules) {
+    const id = newId();
+    project.bound_rules.push({ id, name: unsupportedRulesName(filename || "graph"), format: "ttl" });
+    texts.set(id, view.rules);
+    project.rdf = { rule: id };
+  }
+  project.rdf = { ...project.rdf, store, before: graphSnapshot(project, list), index: view.index, instances: view.instances };
+  return { project, list, texts };
+}
+function graphHistory() {
+  return { kind: "graphs", project: P, list: datasets, texts: ruleTexts, index: datasetIndex };
+}
+function showGraphs(view) {
+  P = view.project; datasets = view.list; datasetIndex = view.index ?? (datasets.length ? 0 : -1);
+  ruleTexts = new Map([...ruleTexts, ...view.texts]);
+  for (const [id, text] of view.texts) putRuleText(docId, id, text);
+  sel = focus = fieldBefore = shaclReport = null;
+  markReasoningOutdated();
+  resetViewCaches();
+  setDirty(true);
+  scheduleAboxSave();
+}
+async function selectGraphs(args) {
+  const tab = tabOf(args.project), d = docAt(tab), base = proposalBase();
+  if (!d.P.rdf) throw new ToolError("Open a TriG project or create a named graph first.");
+  if (d.datasets.some(ds => draftSummary(ds).pending || ds.newInstance)) throw new ToolError("Apply or discard pending edits first.");
+  const store = await graphState(tab);
+  const visible = GraphQueries.scope(store, args.graphs ?? store.visible).map(g => g.id);
+  const write = args.write ?? (visible.includes(store.write) ? store.write : visible[0]);
+  if (!visible.includes(write)) throw new ToolError("Choose a visible write graph.");
+  const next = { ...store, visible, write };
+  const result = await graphRequest("project", { store: next });
+  if (base !== proposalBase() || tabOfDoc(d.docId) !== tab) throw new ToolError("Project changed. Retry graph selection.");
+  inDoc(tab, () => {
+    const view = graphView(next, result, P, fileName);
+    pushHistory(graphHistory());
+    showGraphs(view);
+  });
+  render();
+  return GraphQueries.list(next);
+}
+async function graphDownload(args) {
+  const tab = tabOf(args.project), d = docAt(tab), format = args.format;
+  const store = await graphState(tab);
+  const graphs = args.graphs ?? store.graphs.map(g => g.id);
+  GraphQueries.scope(store, graphs);
+  if (!["trig", "turtle"].includes(format)) throw new ToolError("Graph export requires trig or turtle.");
+  const { text } = await graphRequest("export", { store, graphs, format });
+  const name = stem(d.fileName || "dataset") + (format === "trig" ? ".trig" : ".ttl");
+  download(text, name, format === "trig" ? "application/trig" : "text/turtle");
+  return { name, project: d.docId, graphs, format, status: "download_requested", confirmed: false };
+}
+function graphPlan(ops) {
+  const plan = { errors: [], actions: [], lines: [], project: P, dsOps: new Map(), created: [], graphOps: ops };
+  ops.forEach((op, i) => {
+    const g = P.rdf?.store.graphs.find(x => x.id === op.graph);
+    const label = docLabel(captureDoc()) + " · " + (i + 1) + ". " + (op.action || op.op) + " · " + (g?.name || op.graph || op.name || "default");
+    const text = JSON.stringify(op);
+    plan.actions.push({ label, lines: [text], target: "project", ops: [op] });
+    plan.lines.push({ group: "project", action: label, text });
+  });
+  return plan;
+}
+async function prepareGraphs(part) {
+  const tab = tabOf(part.doc), d = docAt(tab);
+  if (d.datasets.some(ds => draftSummary(ds).pending || ds.newInstance)) throw new Error("Apply pending dataset edits first.");
+  if (!d.P.rdf && d.datasets.length > 1)
+    throw new Error("Export the project as TriG and reopen it to keep each dataset in its own graph.");
+  const source = await graphState(tab);
+  let store = source;
+  for (const op of part.plan.graphOps) {
+    if (["create", "set", "delete"].includes(op.op)) {
+      if (!op.graph && store.graphs.length > 1) throw new Error("Specify a target graph.");
+      const write = op.graph ?? store.graphs[0].id;
+      const single = { ...store, visible: [write] };
+      const rows = normalize((await graphRequest("project", { store: single })).project);
+      const plan = withProject(rows, () => planTab([op], []));
+      if (plan.errors.length) throw new Error(plan.errors[0].message);
+      const result = await graphRequest("sync", { store: single, write,
+        before: graphSnapshot(rows, []), after: graphSnapshot(plan.project, []) });
+      store = { ...result.store, visible: store.visible };
+    } else store = GraphQueries.edit(store, [op]);
+  }
+  const view = await graphRequest("project", { store, check_hidden: true });
+  part.plan.graphView = graphView(store, view, d.P, d.fileName);
+  part.plan.project = part.plan.graphView.project;
+  // Validate the actual data union, including changes outside the current view.
+  const check = async s => {
+    if (!s.graphs.some(g => g.triples.some(([,p,o]) => p.endsWith("shacl#path") || o.endsWith("shacl#NodeShape")))) return [];
+    const ids = s.graphs.map(g => g.id);
+    return (await graphRequest("validate", { store: s, graphs: ids })).results;
+  };
+  const old = new Set((await check(source)).map(r => JSON.stringify(r)));
+  const added = (await check(store)).filter(r => !old.has(JSON.stringify(r)));
+  if (added.some(r => r.severity === "Violation")) throw new Error("New SHACL results: " + JSON.stringify(added.slice(0, 3)));
+}
+
+
 const LABEL_IRI = "http://www.w3.org/2000/01/rdf-schema#label";
 const TOOL_KIND = { classes: "class", object_properties: "object_property", data_properties: "data_property",
   annotation_properties: "annotation_property", datatypes: "datatype", node_shapes: "node_shape", property_shapes: "property_shape" };
@@ -8588,6 +9340,7 @@ function toolSession() {
   const tabs = docs.map((_, i) => {
     const d = docAt(i);
     return withProject(d.P, () => ({
+      ...(d.P.rdf ? GraphQueries.list(d.P.rdf.store) : { graphs: [{ id: "g0", name: "" }], visible: ["g0"], write: "g0" }),
       project: d.docId, title: docLabel(d), file: d.fileName || "", active: i === active, unsaved: docDirty(d),
       revision: projectRevision(d.P), ontoIRI: d.P.metadata.ontoIRI, prefix: defaultPrefix(),
       datasets: (d.datasets || []).map((ds, j) => ({ id: ds.id, name: ds.name, revision: ds.revision, statements: ds.triples,
@@ -8673,7 +9426,9 @@ function toolSearch({ query, kinds: rawKinds, project, dataset, type, has, lacks
           }
           const labels = n.literals.filter(([p]) => p === LABEL_IRI).map(([, o]) => o.lexical);
           if (hit(id, compactIri(id, ds), ...labels)) {
-            out.push({ kind: "instance", dataset: ds.id, id: compactIri(id, ds), iri: id, label: labels[0] || "",
+            // No rdfs:label: show the first short literal (a name, say), so the instance is recognisable without a read.
+            const shown = labels[0] || n.literals.find(([, o]) => o.lexical && o.lexical.length <= 80)?.[1].lexical || "";
+            out.push({ kind: "instance", dataset: ds.id, id: compactIri(id, ds), iri: id, label: shown,
               types: n.types.map((t) => compactIri(t, ds)) });
           }
         }
@@ -8720,7 +9475,7 @@ function toolNeighbors({ project, dataset, iri, hops = 1, direction = "both", pr
       }
       frontier = next;
     }
-    const lit = (o) => ({ value: o.lexical, ...(o.datatype ? { datatype: compactIri(o.datatype, ds) } : {}), ...(o.lang ? { lang: o.lang } : {}) });
+    const lit = (o) => ({ value: clipValue(o.lexical), ...(o.datatype ? { datatype: compactIri(o.datatype, ds) } : {}), ...(o.lang ? { lang: o.lang } : {}) });
     const nodes = [...seen].map(([id, step]) => {
       const n = ds.nodes.get(id);
       const node = { id: compactIri(id, ds), hops: step, types: (n?.types || []).map((t) => compactIri(t, ds)),
@@ -8733,11 +9488,13 @@ function toolNeighbors({ project, dataset, iri, hops = 1, direction = "both", pr
 }
 
 const PAGE = 100;
+/** Tool results go to models with small context windows: a long literal is cut, with its length said. */
+const clipValue = (v) => (v.length > 400 ? `${v.slice(0, 400)}… [${v.length} characters]` : v);
 function readInstance(ds, iriText, page = 0) {
   const t = termFor(iriText, ds, { blank: true });
   const n = ds.nodes.get(t);
   if (!n) throw new ToolError(`${iriText} is not in ${ds.name}.`);
-  const lit = (o) => ({ value: o.lexical, ...(o.datatype ? { datatype: compactIri(o.datatype, ds) } : {}), ...(o.lang ? { lang: o.lang } : {}) });
+  const lit = (o) => ({ value: clipValue(o.lexical), ...(o.datatype ? { datatype: compactIri(o.datatype, ds) } : {}), ...(o.lang ? { lang: o.lang } : {}) });
   const statements = [
     ...n.types.map((o) => ({ p: "a", o: compactIri(o, ds) })),
     ...n.literals.map(([p, o]) => ({ p: compactIri(p, ds), o: lit(o) })),
@@ -8754,9 +9511,13 @@ function toolRead({ project, items }) {
   return { items: items.map((it) => {
     try {
       return withProject(d.P, () => {
-        if (it.dataset != null || it.iri) return readInstance(datasetOf(d.datasets || [], it.dataset), String(it.iri || ""), it.page || 0);
+        // A weaker model often puts an instance IRI in id: without a sheet that can only be an instance.
+        if (it.dataset != null || it.iri || (!it.sheet && it.id)) return readInstance(datasetOf(d.datasets || [], it.dataset), String(it.iri || it.id || ""), it.page || 0);
         if (it.sheet === "metadata") return { sheet: "metadata", fields: P.metadata };
-        if (!ROW_SHEETS.includes(it.sheet)) throw new ToolError(`Unknown sheet "${it.sheet}".`);
+        if (!ROW_SHEETS.includes(it.sheet)) {
+          throw new ToolError(it.sheet ? `Unknown sheet "${it.sheet}". Sheets: metadata, ${ROW_SHEETS.join(", ")}.`
+            : "Nothing to read: an instance is {iri} (with dataset if there are several), a project row is {sheet, id}. Sheets are only for ontology rows, never for instances.");
+        }
         const i = rowIndex(it.sheet, String(it.id || ""));
         if (i < 0) throw new ToolError(`No ${it.sheet} row ${it.id}.`);
         const row = P[it.sheet][i];
@@ -8939,7 +9700,9 @@ function planProposal(ops, previous) {
   const parts = [...byTab].map(([tab, idx]) => {
     const doc = docAt(tab).docId;
     const reserved = previous?.plan.parts.find((part) => part.doc === doc)?.plan.created || [];
-    const plan = inDoc(tab, () => planTab(idx.map((i) => ops[i]), reserved));
+    const selected = idx.map(i => ops[i]);
+    const plan = inDoc(tab, () => P.rdf || selected.some(x => x?.graph != null || x?.op?.endsWith?.("_graph") || x?.op === "move")
+      ? graphPlan(selected) : planTab(selected, reserved));
     for (const e of plan.errors) if (e.op >= 0) e.op = idx[e.op];
     for (const a of plan.actions) a.doc = doc;
     for (const l of plan.lines) l.doc = doc;
@@ -9166,6 +9929,17 @@ function proposalErrors(prop) {
  * One failing tab blocks the whole proposal.
  */
 async function checkProposal(prop) {
+  const graphParts = prop.plan.parts.filter(part => part.plan.graphOps);
+  if (graphParts.length) {
+    try {
+      if (graphParts.length !== prop.plan.parts.length) throw new Error("Specify graph IDs on every project in a graph proposal.");
+      await Promise.all(graphParts.map(prepareGraphs));
+      if (prop === proposal && prop.phase === "checking") setProposalPhase("ready");
+    } catch (e) {
+      if (prop === proposal && prop.phase === "checking") setProposalPhase("blocked", { error: e.message });
+    }
+    return;
+  }
   const parts = prop.plan.parts, many = parts.length > 1;
   const label = (part) => docLabel(docAt(tabOfDoc(part.doc)));
   const now = proposalErrors(prop);
@@ -9286,10 +10060,15 @@ function proposalTouched() {
 
 /** What applying a tab's part may have to take back if another part fails. */
 function partState(part) {
-  return { project: snapshot(), datasetIndex, undo: undoStack.slice(), redo: redoStack.slice(), dirty, unsaved, edits,
+  return { project: snapshot(), ruleTexts, datasetIndex, undo: undoStack.slice(), redo: redoStack.slice(), dirty, unsaved, edits,
     datasets: datasets.map((ds) => ({ ds, prefixes: { ...ds.prefixes }, log: ds.log?.length ?? 0, dirty: ds.dirty, done: [] })) };
 }
 function applyPart(plan, kept) {
+  if (plan.graphView) {
+    pushHistory(graphHistory());
+    showGraphs(plan.graphView);
+    return;
+  }
   const projectNs = plan.namespaces.filter((n) => n.target === "project");
   if (projectNs.length) mutate(() => { P.metadata.prefixes = [...P.metadata.prefixes, ...projectNs.map((n) => `${n.prefix}=${n.iri}`)]; });
   for (const n of plan.namespaces.filter((x) => x.target === "dataset")) {
@@ -9312,7 +10091,8 @@ function applyPart(plan, kept) {
 }
 /** Take a tab's part back: its project, history and data as they were before. */
 function undoPart(kept) {
-  datasets.length = kept.datasets.length;
+  ruleTexts = kept.ruleTexts;
+  datasets = kept.datasets.map(x => x.ds);
   datasetIndex = kept.datasetIndex;
   P = JSON.parse(kept.project);
   undoStack.splice(0, Infinity, ...kept.undo);
@@ -9407,18 +10187,20 @@ function proposalState() {
 // Turtle prefix declarations are local to the snippet, never dataset bindings.
 async function expandDatasetImport(ops) {
   const at = ops.findIndex((op) => op?.op === "import_dataset");
-  const { project, dataset, action, content } = ops[at];
-  if (ops.slice(at + 1).some((op) => op?.op === "import_dataset")) throw new ToolError("Import one Turtle document per call.");
-  if (typeof dataset !== "string" || !dataset.trim()) throw new ToolError("Give the target dataset id or name.");
-  if (typeof content !== "string" || !content.trim()) throw new ToolError("Give inline Turtle as content.");
-  if (new TextEncoder().encode(content).length > 65536) throw new ToolError("Inline Turtle exceeds 64 KiB.");
+  const { project, dataset, graph, action, content, format = "turtle" } = ops[at];
+  if (!["turtle", "trig"].includes(format)) throw new ToolError("Choose turtle or trig for inline data.");
+  const syntax = format === "trig" ? "TriG" : "Turtle";
+  if (ops.slice(at + 1).some((op) => op?.op === "import_dataset")) throw new ToolError(`Import one ${syntax} document per call.`);
+  if (!graph && (typeof dataset !== "string" || !dataset.trim())) throw new ToolError("Give the target dataset id or name.");
+  if (typeof content !== "string" || !content.trim()) throw new ToolError(`Give inline ${syntax} as content.`);
+  if (new TextEncoder().encode(content).length > 65536) throw new ToolError(`Inline ${syntax} exceeds 64 KiB.`);
   const res = await fetch("api/instance-data", {
-    method: "POST", headers: { "Content-Type": "text/turtle", ...API_HEADERS }, body: content,
+    method: "POST", headers: { "Content-Type": format === "trig" ? "application/trig" : "text/turtle", ...API_HEADERS }, body: content,
   });
   const data = await res.json();
   if (!res.ok) throw new ToolError(data.error || `HTTP ${res.status}`);
   if (data.schema) throw new ToolError("Import only instance data, without ontology or SHACL definitions.");
-  if (!data.triples) throw new ToolError("The Turtle contains no statements.");
+  if (!data.triples) throw new ToolError(`The ${syntax} contains no statements.`);
   if (data.triples + ops.length - 1 > 500) throw new ToolError("Import would exceed 500 operations in this call.");
   const iri = (id) => {
     if (id.startsWith("_:")) throw new ToolError("Inline import requires named nodes. Replace blank nodes with IRIs.");
@@ -9433,7 +10215,7 @@ async function expandDatasetImport(ops) {
         const { lexical, datatype, lang } = parseLiteral(value);
         o = { value: lexical, datatype: datatype && iri(datatype), lang };
       } else o = iri(value);
-      adds.push({ op: "add", project, dataset, action: action || `Import Turtle into ${dataset}`, s: iri(id), p: iri(predicate), o });
+      adds.push({ op: "add", project, dataset, graph, action: action || `Import ${syntax} into ${graph || dataset}`, s: iri(id), p: iri(predicate), o });
     }
   }
   return [...ops.slice(0, at), ...adds, ...ops.slice(at + 1)];
@@ -9445,6 +10227,8 @@ async function toolPropose({ instruction, ops, replace }, first) {
   if (active < 0) throw new ToolError("No project is open.");
   // Pin implicit projects before a follow-up can switch tabs.
   ops = ops.map((op) => op && typeof op === "object" && !op.project ? { ...op, project: docId } : op);
+  // Keep the new IDs stable across a delayed check, review revisions and page reloads.
+  ops = ops.map(op => op?.op === "create_graph" && op.id == null ? { ...op, id: newId() } : op);
   if (ops.some((op) => op?.op === "import_dataset")) {
     const base = proposalBase(), previous = proposal, phase = previous?.phase;
     ops = await expandDatasetImport(ops);
@@ -9497,17 +10281,21 @@ async function toolSaveProject(args) {
 }
 
 async function toolExportProject(args) {
+  if (args.graphs != null || args.format === "turtle") {
+    if (Object.keys(args).some(k => !["graphs", "format"].includes(k))) throw new ToolError("Only format and graphs are accepted.");
+    return graphDownload(args);
+  }
   const { format } = args;
   if (Object.keys(args).some((k) => k !== "format")) throw new ToolError("Only format is accepted. Downloads use browser settings.");
   if (active < 0) throw new ToolError("No project is open.");
-  if (datasetsRestoring.has(docId) && ["abox", "combined", "backup"].includes(format))
+  if (datasetsRestoring.has(docId) && ["abox", "combined", "trig", "backup"].includes(format))
     throw new ToolError("Wait for this project's datasets to finish loading.");
   const project = docId, ds = currentDataset();
   let result;
   switch (format) {
     case "json": {
       const name = `${turtleStem()}.json`;
-      download(JSON.stringify(serialize(), null, 2) + "\n", name, "application/json");
+      download(JSON.stringify(P.rdf ? await graphJSON() : serialize(), null, 2) + "\n", name, "application/json");
       result = { name };
       break;
     }
@@ -9518,6 +10306,7 @@ async function toolExportProject(args) {
     case "shapes":
     case "ontology":
     case "combined":
+    case "trig":
       if (format === "shapes" && !hasShapes()) throw new ToolError("This project has no shapes to export.");
       result = await exportTtl(format);
       break;
@@ -9528,19 +10317,135 @@ async function toolExportProject(args) {
       try { result = { name: await exportBackup() }; }
       catch (e) { throw new ToolError(e.message); }
       break;
-    default: throw new ToolError("Choose json, ontology, shapes, abox, combined, bundle or backup.");
+    default: throw new ToolError("Choose json, ontology, shapes, abox, combined, trig, bundle or backup.");
   }
   if (!result?.name) throw new ToolError(`Could not export ${format}. Check the message in Semantic Loom.`);
   return { project, format, status: "download_requested", confirmed: false, ...result,
     ...(["abox", "combined"].includes(format) ? { dataset: ds?.id ?? null } : {}) };
 }
 
+/** The same run as the project button. Never infer a different scope from a stale client selection. */
+async function toolRunReasoning(args) {
+  const { project, mode, dataset, graphs } = args;
+  if (Object.keys(args).some(k => !["project", "mode", "dataset", "graphs"].includes(k)))
+    throw new ToolError("Use project, mode, graphs and dataset to specify the reasoning scope.");
+  if (!project || typeof project !== "string") throw new ToolError("Specify a project ID from session.");
+  if (!["tbox", "tbox_abox"].includes(mode)) throw new ToolError("Choose mode tbox or tbox_abox.");
+  if (mode === "tbox" && dataset != null) throw new ToolError("TBox only does not use a dataset.");
+  const tab = tabOf(project), d = docAt(tab);
+  if (reasoningOf(project)?.pending) throw new ToolError("Reasoning is running for this project.");
+  const registry = d.P.rdf?.store ?? { graphs: [{ id: "g0", name: "" }], visible: ["g0"] };
+  if (graphs == null && registry.graphs.length > 1) throw new ToolError("Specify graphs from list_graphs. Use visible for the current view.");
+  const ids = graphs ?? ["g0"];
+  const selected = GraphQueries.scope(registry, ids);
+  if (selected.length !== ids.length) throw new ToolError("Duplicate graph ID.");
+  const projected = selected.length !== registry.visible.length || ids.some(id => !registry.visible.includes(id));
+  let candidate;
+  if (projected) {
+    if (dataset != null) throw new ToolError("A different graph selection supplies its own instance data. Omit dataset.");
+    const base = proposalBase();
+    const store = await graphState(tab);
+    const result = await graphRequest("project", { store, graphs: ids });
+    if (base !== proposalBase() || tabOfDoc(project) !== tab) throw new ToolError("Project changed. Retry reasoning.");
+    candidate = graphView({ ...store, visible: ids }, result, d.P, d.fileName);
+  }
+  const response = inDoc(tab, () => {
+    if (reasoningOf()?.pending) throw new ToolError("Reasoning is running for this project.");
+    let ds = null;
+    if (mode === "tbox_abox") {
+      if (!projected && !dataset) throw new ToolError("Specify a dataset ID from session.");
+      ds = projected ? candidate.list[0] : datasets.find(item => item.id === dataset);
+      if (!ds?.triples) throw new ToolError("No nonempty dataset in the requested scope.");
+    }
+    startReasoning(ds, candidate?.project, selected);
+    return reasoningInfo(reasoningOf());
+  });
+  if (project !== docId) renderTabs();
+  return response;
+}
+
+function reasoningInfo(run) {
+  return { run_id: run.id, state: reasoningState(run), scope: run.scope, message: run.message };
+}
+
+function toolReasoningStatus({ project, run_id, page = 0 }) {
+  if (!project || typeof project !== "string") throw new ToolError("Specify a project ID from session.");
+  if (!Number.isSafeInteger(page) || page < 0) throw new ToolError("Invalid page.");
+  return inDoc(tabOf(project), () => {
+    const run = reasoningOf();
+    if (run_id != null && run?.id !== run_id) throw new ToolError("Run no longer available for this project.");
+    if (!run) return { state: "none", project };
+    reasoningOutdated(run);
+    const findings = [];
+    let total = 0;
+    const add = (kind, terms) => {
+      if (Math.floor(total / 100) === page) findings.push({ kind, terms });
+      total++;
+    };
+    if (!run.pending && !run.error) {
+      for (const msg of run.conflicts) add("conflict", [msg]);
+      for (const [kind, rows] of Object.entries(run.tbox)) for (const row of rows) add(kind, row);
+      for (const [node, types] of run.types) for (const type of types) add("type", [node, type]);
+      for (const [node, edges] of run.links) for (const [pred, obj] of edges.links) add("link", [node, pred, obj]);
+    }
+    return { ...reasoningInfo(run), page, total, findings };
+  });
+}
+
 const TOOLS = {
+  run_reasoning: toolRunReasoning, reasoning_status: toolReasoningStatus,
   save_project: toolSaveProject, export_project: toolExportProject,
   session: toolSession, select: toolSelect, search: toolSearch, read: toolRead, neighbors: toolNeighbors, rules: toolRules,
   problems: toolProblems, validate: toolValidate, propose: toolPropose, proposal: toolProposal, discard: toolDiscard,
 };
-async function runTool(name, args, first) {
+async function runTool(name, args = {}, first) {
+  if (["create_graph", "rename_graph", "delete_graph"].includes(name)) {
+    const { instruction, ...op } = args;
+    return toolPropose({ instruction: instruction || name, ops: [{ ...op, op: name }] }, first);
+  }
+  if (name === "select_graphs") return selectGraphs(args);
+  if (["list_graphs","read_graph"].includes(name) ||
+      (["read","search","neighbors","rules","problems","validate"].includes(name) &&
+       (args.graphs != null || args.data_graphs != null || args.shape_graphs != null || args.include_graph || docAt(tabOf(args.project)).P.rdf))) {
+    const tab = tabOf(args.project), owner = docAt(tab).docId;
+    const store = await graphState(tab);
+    if (name === "list_graphs") return GraphQueries.list(store);
+    if (name === "read_graph") return GraphQueries.read(store, args);
+    if (name === "validate") {
+      const graphs = args.graphs ?? store.visible;
+      const data_graphs = args.data_graphs ?? graphs, shape_graphs = args.shape_graphs ?? graphs;
+      GraphQueries.scope(store, data_graphs); GraphQueries.scope(store, shape_graphs);
+      const result = await graphRequest("validate", { store, data_graphs, shape_graphs });
+      const page = args.page ?? 0;
+      if (!Number.isInteger(page) || page < 0) throw new ToolError("Invalid page.");
+      return { ...result, page, results: result.results.slice(page * 100, page * 100 + 100) };
+    }
+    // Keep typed MCP results (including instance filters and row references).
+    // For a different scope, use a temporary projection only during the synchronous read.
+    const ids = args.graphs ?? store.visible;
+    GraphQueries.scope(store, ids);
+    const view = args.graphs ? await graphRequest("project", { store, graphs: ids }) : null;
+    const result = inDoc(tabOf(owner), () => {
+      const current = datasets, index = datasetIndex;
+      try {
+        if (!view) return TOOLS[name]({ ...args, project: owner });
+        const candidate = graphView(store, view, P, fileName);
+        if (candidate.list[0] && current[0]) candidate.list[0].id = current[0].id;
+        datasets = candidate.list;
+        datasetIndex = datasets.length - 1;
+        return withProject(candidate.project, () => TOOLS[name]({ ...args, project: owner }));
+      } finally { datasets = current; datasetIndex = index; }
+    });
+    if (name === "problems" || args.include_graph === false) return result;
+    const query = { ...args, graphs: ids };
+    if (name === "search") {
+      query.items = result.matches.map(x => x.iri || x.id).filter(Boolean);
+      delete query.query;
+    }
+    if (name === "read") query.items = args.items.filter(x => x.id || x.iri);
+    const rows = query.items?.length === 0 ? { statements: [], total: 0 } : GraphQueries.read(store, query, name);
+    return { ...result, statements: rows.statements, statementCount: rows.total };
+  }
   const fn = TOOLS[name];
   if (!fn) throw new ToolError(`Unknown tool ${name}.`);
   if (args && typeof args !== "object") throw new ToolError("Arguments must be an object.");
@@ -9772,13 +10677,21 @@ function panelHost() {
   return document.body;
 }
 /** The part of the shown view the graph or table can still be seen in: above a validation report docked at its bottom. */
-function panelArea(host = panelHost()) {
+function panelArea(host = panelHost(), overBars = true) {
   const r = host.getBoundingClientRect();
   const report = [...host.querySelectorAll(".report")].find((el) => el.offsetParent !== null && el.getBoundingClientRect().height > 0);
   const floor = report ? Math.max(r.top, Math.min(r.bottom, report.getBoundingClientRect().top)) : r.bottom;
-  // The canvas bars sit just above the floor; the Shapes view keeps a 52 px strip there for the Ask button.
-  const gap = host.id === "shapes-view" ? 60 : 64;
-  return { left: r.left, right: r.right, top: r.top, width: r.width, floor, bottom: floor - gap };
+  // The canvas bars sit just above the floor; the Shapes view keeps a 72 px strip there for the Ask button.
+  const gap = host.id === "shapes-view" ? 72 : 64;
+  let bottom = floor - gap;
+  // The panel stays above the highest of the bars.
+  if (overBars) {
+    const bars = [...host.querySelectorAll(":scope > .toolbar, :scope > .zoombar")].filter((el) => el.offsetParent !== null);
+    const ask = $("model-btn");
+    if (ask && !ask.hidden && host.id !== "shapes-view") bars.push(ask);
+    for (const el of bars) bottom = Math.min(bottom, el.getBoundingClientRect().top - 8);
+  }
+  return { left: r.left, right: r.right, top: r.top, width: r.width, floor, bottom };
 }
 /** The panel's standard height, as on the TBox canvas: no view makes it lower unless it has no room; the user may make it taller (issue #46). */
 const PANEL_STD = 260;
@@ -9839,19 +10752,117 @@ function panelResizer() {
   return handle;
 }
 window.addEventListener("resize", placePanel);
-/** The Ask button: left of the shown canvas's zoom bar, level with it; in a view without one (Shapes), at the right of the strip it keeps free below its content, above its report. */
+/** The Ask button: left of the shown canvas's zoom bar, 8 px away and level with it (both 40 px high); in a view without one (Shapes), at the right of the 72 px strip it keeps free above its floor. */
 function placeAsk() {
   const btn = $("model-btn");
   if (!btn) return;
   const host = panelHost();
-  const zoom = [...host.querySelectorAll(":scope > .zoombar")].find((el) => el.offsetParent !== null);
+  const shown = (sel) => [...host.querySelectorAll(sel)].find((el) => el.offsetParent !== null);
+  const zoom = shown(":scope > .zoombar");
+  const a = panelArea(host, false);
+  // A canvas too narrow for the bottom row gives up the zoom percentage first.
+  zoom?.classList.toggle("compact", a.width < 300);
   const z = zoom?.getBoundingClientRect();
-  const a = panelArea(host);
-  const height = btn.offsetHeight || 36;
   btn.hidden = host === document.body;
-  btn.style.right = `${Math.round(window.innerWidth - (z ? z.left - 10 : a.right - 16))}px`;
-  // Without a zoom bar (Shapes), it sits in the middle of the 52 px strip the view keeps free above its floor.
-  btn.style.bottom = `${Math.round(window.innerHeight - (z ? z.top + (z.height + height) / 2 : a.floor - (52 - height) / 2))}px`;
+  const width = btn.getBoundingClientRect().width || 40;
+  let right = z ? z.left - 8 : a.right - 16;
+  let bottom = z ? z.bottom : a.floor - 16;
+  // Still no room beside the zoom bar: Ask rests above it, at the same right edge.
+  const above = z && right - width < a.left + 16;
+  if (above) { right = z.right; bottom = z.top - 8; }
+  const tools = z && shown(":scope > .toolbar");
+  if (tools) fitCanvasBars(tools, above ? z.left - 8 : right - width - 8);
+  btn.style.right = `${Math.round(window.innerWidth - right)}px`;
+  btn.style.bottom = `${Math.round(window.innerHeight - bottom)}px`;
+  fitLegend();
+  fitHint();
+}
+/** The canvas toolbar keeps to one row, 8 px left of Ask: when the room runs out its secondary actions move behind "⋯" (collapsed), then the neighbourhood depth and the dataset name too (tight).
+ *  Where even that does not fit beside Ask (a very narrow canvas), the row rests 8 px above the bottom row instead (stacked). */
+function fitCanvasBars(tools, limit) {
+  const more = tools.querySelector("#instance-more");
+  const set = (...on) => { for (const c of ["collapsed", "tight", "stacked"]) tools.classList.toggle(c, on.includes(c)); };
+  const room = (edge) => { tools.style.maxWidth = `${Math.max(0, Math.floor(edge - tools.getBoundingClientRect().left))}px`; };
+  const fits = () => tools.scrollWidth <= tools.clientWidth;
+  set();
+  room(limit);
+  if (!more) return;
+  let ok = fits();
+  for (const level of [["collapsed"], ["collapsed", "tight"]]) { if (ok) break; set(...level); ok = fits(); }
+  if (!ok) {
+    const edge = $("instance-canvas").getBoundingClientRect().right - 16;
+    set("stacked");
+    room(edge);
+    ok = fits();
+    for (const level of [["collapsed", "stacked"], ["collapsed", "tight", "stacked"]]) { if (ok) break; set(...level); ok = fits(); }
+  }
+  if (!tools.classList.contains("collapsed")) closeMoreMenu();
+}
+/** The TBox legend never reaches the metrics card: its labels drop out first, then it is cut at the card. */
+function fitLegend() {
+  const legend = $("legend"), metrics = $("metrics");
+  if (!legend || !metrics || legend.offsetParent === null) return;
+  legend.classList.remove("compact");
+  legend.style.maxWidth = "";
+  const limit = () => metrics.getBoundingClientRect().left - 8;
+  if (legend.getBoundingClientRect().right > limit()) legend.classList.add("compact");
+  if (legend.getBoundingClientRect().right > limit()) legend.style.maxWidth = `${Math.max(0, Math.floor(limit() - legend.getBoundingClientRect().left))}px`;
+}
+/** The hint under the empty TBox canvas yields to anything it would touch. */
+function fitHint() {
+  const hint = $("hint"), host = $("canvas");
+  if (!hint || hint.hidden || !host || host.offsetParent === null) return;
+  hint.style.visibility = "";
+  const r = hint.getBoundingClientRect();
+  const others = [...host.querySelectorAll(":scope > .legend, :scope > .metrics, :scope > .viewbar, :scope > .toolbar, :scope > .zoombar"), $("model-btn")]
+    .filter((el) => el && !el.hidden && el.offsetParent !== null || el?.id === "model-btn" && !el.hidden);
+  const hit = (b) => r.left < b.right && b.left < r.right && r.top < b.bottom && b.top < r.bottom;
+  const clash = r.width > host.clientWidth - 32 || others.some((el) => hit(el.getBoundingClientRect()));
+  if (clash) hint.style.visibility = "hidden";
+}
+
+/** "⋯" of the ABox toolbar: the actions that left the bar to keep it on one row. */
+var moreMenu = null;  // var: placeAsk runs during the first render, before this line
+function closeMoreMenu() {
+  if (!moreMenu) return;
+  moreMenu.remove();
+  moreMenu = null;
+  document.removeEventListener("pointerdown", moreOutside, true);
+  $("instance-more")?.setAttribute("aria-expanded", "false");
+}
+function moreOutside(ev) { if (moreMenu && !moreMenu.contains(ev.target) && ev.target.closest("#instance-more") === null) closeMoreMenu(); }
+function toggleMoreMenu() {
+  if (moreMenu) return closeMoreMenu();
+  const tools = $("instance-more").closest(".toolbar"), btn = $("instance-more");
+  const menu = h("div", { class: "menu more-menu", role: "menu", "aria-label": "More actions" });
+  const item = (text, run, extra = {}) => menu.append(h("button", { type: "button", role: "menuitem", ...extra, onclick: () => { closeMoreMenu(); btn.focus(); run(); } }, text));
+  if (tools.classList.contains("tight")) {
+    menu.append(h("div", { class: "menu-head", text: `Dataset · ${$("instance-target").textContent}` }));
+    const hops = $("instance-hops");
+    for (const o of hops.options) item(`${o.text}${o.value === hops.value ? "  ✓" : ""}`, () => { hops.value = o.value; hops.dispatchEvent(new Event("change")); }, o.disabled ? { disabled: "" } : {});
+    menu.append(h("div", { class: "menu-sep", role: "separator" }));
+  }
+  for (const id of ["instance-validate", "instance-report-btn", "instance-relayout", "instance-align"]) {
+    const b = $(id);
+    if (b && !b.hidden) item(b.textContent.trim(), () => b.click(), b.disabled ? { disabled: "" } : {});
+  }
+  document.body.append(menu);
+  const r = btn.getBoundingClientRect();
+  menu.style.left = `${Math.round(r.left)}px`;
+  menu.style.bottom = `${Math.round(window.innerHeight - r.top + 8)}px`;
+  moreMenu = menu;
+  btn.setAttribute("aria-expanded", "true");
+  menu.querySelector("button")?.focus();
+  menu.addEventListener("keydown", (ev) => {
+    const all = [...menu.querySelectorAll("button:not(:disabled)")], i = all.indexOf(document.activeElement);
+    if (ev.key === "Escape") { ev.preventDefault(); closeMoreMenu(); btn.focus(); }
+    else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") { ev.preventDefault(); all[(i + (ev.key === "ArrowDown" ? 1 : -1) + all.length) % all.length]?.focus(); }
+  });
+  document.addEventListener("pointerdown", moreOutside, true);
+}
+if (window.ResizeObserver) {
+  const watch = new ResizeObserver(() => placePanel());
+  document.querySelectorAll(".canvas > .toolbar").forEach((el) => watch.observe(el));
 }
 
 /** Show the item a change is about on the canvas: select it, panning (never zooming) it above the panel. */

@@ -82,6 +82,8 @@ if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
     await exportItem(/^Shapes · SHACL/, "mixed-building.shapes.ttl");
     await exportItem(/^Instance data · ABox/, "mixed-building.instances.ttl");
     await exportItem(/^Combined · one file/, "mixed-building.combined.ttl");
+    // #69: every part as a named graph of one TriG file; checked in tests/test_e2e.py.
+    await exportItem(/^Project · TriG/, "mixed-building.trig");
 
     // 4. With the option off, the ontology file holds the shapes again and Shapes · SHACL is gone.
     await page.getByRole("button", { name: "Export", exact: true }).click();

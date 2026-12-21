@@ -111,6 +111,11 @@ const PROJECT = {
       @prefix person: <https://example.org/people/> .
       person:Alice a foaf:Person ; foaf:knows person:Bob .
       person:Bob a foaf:Person ; foaf:knows person:Alice .`;
+    const trig = content.replace("person:Alice a", "person:first { person:Alice a")
+      .replace("person:Bob a", "} person:second { person:Bob a") + " }";
+    const union = await preview([...people.slice(0, -4), { op: "import_dataset", dataset, format: "trig", content: trig }]);
+    assert.equal(union.phase, "ready", JSON.stringify(union));
+    await call("discard", { id: union.id });
     const peopleImport = await preview([...people.slice(0, -4), { op: "import_dataset", dataset, content }]);
     assert.equal(peopleImport.phase, "ready", JSON.stringify(peopleImport));
     await page.locator("#proposal-apply").click();
@@ -163,6 +168,9 @@ const PROJECT = {
     await page.evaluate(() => window.__semanticLoom.activate(1));
     assert.match(combined, /Alice/);
     assert.match(combined, /PersonShape/);
+    const snapshot = await exported("trig");
+    assert.match(snapshot, /Alice/);
+    assert.match(snapshot, /PersonShape/);
     assert.match(await exported("bundle"), /^PK/);
     assert.match(await exported("backup"), /^PK/);
     for (let i = 0; i < 3; i++) await page.locator("#undo-btn").click();
@@ -206,6 +214,12 @@ const PROJECT = {
     assert.deepEqual(read.items[0].instances, [{ dataset: ds.id, count: 1 }]);
     assert.deepEqual(read.items[1].statements, [{ p: "a", o: "ex:Room" }, { p: "ex:location", o: { value: "Floor 1" } }]);
     assert.match(read.items[2].error, /No classes row ex:Nope/);
+    // Small-context models: an instance IRI in id still reads, a bad sheet names the valid ones,
+    // and a search hit without rdfs:label shows a short literal as its label.
+    const lenient = await call("read", { items: [{ dataset: ds.id, id: "inst:Room101" }, { sheet: "rooms", id: "x" }] });
+    assert.deepEqual(lenient.items[0].statements, read.items[1].statements);
+    assert.match(lenient.items[1].error, /Unknown sheet "rooms"\. Sheets: metadata, classes/);
+    assert.equal(found.matches.find((m) => m.id === "inst:Room101").label, "Floor 1");
 
     // Validate without touching the stored reports or opening a proposal.
     const valid = await call("validate", { project: session.active.project, dataset: ds.id });
@@ -393,6 +407,106 @@ const PROJECT = {
     assert.equal((await call("validate", { page: 1 })).results.length, 1);
     assert.equal((await call("validate", { dataset: ds.name })).conforms, true);
     assert.equal((await call("session")).active.dataset, bad.dataset);
+    {
+    // #73: one quad in two graphs. Applying an edit must preserve the other occurrence.
+    await page.setInputFiles("#file-input", path.resolve(__dirname, "../fixtures/building-mixed.trig"));
+    await page.click("#trig-confirm");
+    await page.locator("#import-preview").getByRole("button", { name: "Import" }).click();
+    await page.locator('#graph-panel [data-id="g1"]').waitFor();
+    const registry = await call("list_graphs");
+    assert.deepEqual(registry.graphs.map(g => g.statements), [0, 3, 4, 5], JSON.stringify(registry));
+    // #80. Run on a graph subset without switching the UI, then repeat with the UI inputs.
+    const current = (await call("session")).active;
+    const owner = current.project;
+    const resultOf = async launch => {
+      assert.ok(launch.run_id, JSON.stringify(launch));
+      for (let i = 0; i < 80; i++) {
+        const r = await call("reasoning_status", { project: launch.scope.project, run_id: launch.run_id });
+        if (r.state !== "pending") { assert.equal(r.state, "done", JSON.stringify(r)); return r; }
+        await page.waitForTimeout(50);
+      }
+      assert.fail("Reasoning did not finish");
+    };
+    const tboxArgs = { project: owner, mode: "tbox" };
+    assert.equal((await call("reasoning_status", { project: owner })).state, "none");
+    assert.match((await call("run_reasoning", tboxArgs)).error, /graphs/);
+    assert.match((await call("run_reasoning", { ...tboxArgs, graphs: ["absent"] })).error, /Unknown graph/);
+    assert.match((await call("run_reasoning", { ...tboxArgs, graphs: ["g1"], dataset: current.dataset })).error, /dataset/);
+    const schemaRun = await resultOf(await call("run_reasoning", { ...tboxArgs, graphs: ["g1"] }));
+    assert.equal(schemaRun.scope.mode, "tbox");
+    assert.deepEqual(schemaRun.scope.graphs, [{ id: "g1", name: "https://example.org/graphs/schema" }]);
+    assert.equal(schemaRun.scope.temporary, true);
+    assert.equal(schemaRun.scope.dataset, null);
+    const combined = { project: owner, mode: "tbox_abox" };
+    const union = await resultOf(await call("run_reasoning", { ...combined, graphs: ["g1", "g2"] }));
+    assert.equal(union.scope.mode, "tbox_abox");
+    assert.deepEqual((await call("list_graphs")).visible, registry.visible);
+    assert.match((await call("reasoning_status", { project: owner, run_id: schemaRun.run_id })).error, /no longer/);
+    assert.match((await call("run_reasoning", { ...combined, graphs: registry.visible })).error, /dataset/);
+    const visible = await resultOf(await call("run_reasoning", { ...combined, graphs: registry.visible, dataset: current.dataset }));
+    assert.equal(visible.scope.dataset.id, current.dataset);
+    assert.equal(visible.scope.temporary, false);
+    assert.equal(await page.getAttribute("#run-reasoning", "data-state"), "done");
+    await page.click("#run-reasoning");
+    await page.locator(".reasoning-result").waitFor();
+    assert.match(await page.innerText(".reasoning-result"), /TBox \+/);
+    await page.keyboard.press("Escape");
+    const found = await call("search", { graphs: ["g1"], kinds: ["class"], query: "Room" });
+    assert.equal(found.matches[0].id, "ex:Room", JSON.stringify(found));
+    assert.deepEqual(found.statements[0].graphs, ["g1"]);
+    const byId = await call("read", { graphs: ["g2"], items: [{ iri: "ex:room-101" }] });
+    assert.equal(byId.items[0].described, true, JSON.stringify(byId));
+    assert.ok(byId.statements.every(row => row.graphs[0] === "g2"));
+    assert.equal((await call("rules", { graphs: ["g3"] })).node_shapes.length, 1);
+    const graphFile = page.waitForEvent("download");
+    const downloaded = await call("export_project", { graphs: ["g2"], format: "turtle" });
+    assert.equal(downloaded.status, "download_requested", JSON.stringify(downloaded));
+    const turtle = fs.readFileSync(await (await graphFile).path(), "utf8");
+    assert.match(turtle, /room-101/);
+    assert.doesNotMatch(turtle, /RoomShape/);
+    const valid = await call("validate", { data_graphs: ["g2"], shape_graphs: ["g3"] });
+    assert.equal(valid.conforms, true, JSON.stringify(valid));
+    const triple = { s: "ex:room-101", p: "urn:status", o: { value: "active" } };
+    const statusRows = async () => (await call("read_graph", { id: triple.s })).statements.filter(t => t.p === triple.p);
+    const change = await preview([
+      { op: "create_graph", id: "ops", name: "urn:operations" },
+      { op: "add", graph: "ops", ...triple }, { op: "add", graph: "g2", ...triple },
+      { op: "create", graph: "g1", sheet: "classes", id: "ex:Office", fields: {} },
+    ]);
+    assert.equal(change.phase, "ready", JSON.stringify(change));
+    assert.deepEqual(await statusRows(), []);
+    await page.click("#proposal-apply");
+    assert.deepEqual((await statusRows())[0].graphs, ["g2", "ops"]);
+    assert.ok((await project()).classes.some(c => c.id === "ex:Office"));
+    const edit = await preview([{ op: "rename_graph", graph: "ops", name: "urn:renamed" },
+      { op: "remove", graph: "g2", ...triple }]);
+    assert.equal(edit.phase, "ready", JSON.stringify(edit));
+    await page.click("#proposal-apply");
+    assert.deepEqual((await statusRows())[0].graphs, ["ops"]);
+    assert.equal((await call("list_graphs")).graphs.at(-1).name, "urn:renamed");
+    const scoped = await call("select_graphs", { graphs: ["g2"], write: "g2" });
+    assert.deepEqual(scoped.visible, ["g2"], JSON.stringify(scoped));
+    assert.deepEqual(await statusRows(), []);
+    assert.equal((await call("read_graph", { graph: "ops" })).total, 1);
+    const blockedGraph = await preview([{ op: "remove", ...triple }]);
+    assert.equal(blockedGraph.phase, "blocked");
+    await call("discard", { id: blockedGraph.id });
+    // UI and MCP read the same backend findings, including runs on an inactive tab.
+    assert.equal((await call("reasoning_status", { project: owner })).state, "outdated");
+    const family = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../fixtures/family-reasoning.json"), "utf8"));
+    await page.evaluate(raw => window.__semanticLoom.open(raw, "family.json"), family);
+    await page.setInputFiles("#instance-file-input", path.resolve(__dirname, "../fixtures/family-reasoning.ttl"));
+    await page.locator('[data-dataset="family-reasoning.ttl"]').waitFor();
+    const fam = (await call("session")).active;
+    const famArgs = { project: fam.project, dataset: fam.dataset, mode: "tbox_abox" };
+    const findings = await resultOf(await call("run_reasoning", famArgs));
+    assert.ok(findings.findings.some(f => f.kind === "type" && f.terms[1].endsWith("#Parent")), JSON.stringify(findings));
+    assert.deepEqual((await call("reasoning_status", { project: fam.project, page: 1 })).findings, []);
+    await resultOf(await call("run_reasoning", { ...tboxArgs, graphs: ["g1"] }));
+    assert.deepEqual((await call("session")).active, fam);
+    assert.equal((await call("reasoning_status", { project: fam.project })).run_id, findings.run_id);
+    if (await page.locator("#command-panel").isVisible()) await page.click("#model-btn");
+    }
     await page.locator("#model-btn").click();
     await page.locator("#panel-connections").click();
     assert.equal(await page.locator("#model-token").count(), 0, "the token is shown only when made");

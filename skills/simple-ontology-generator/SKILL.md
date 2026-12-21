@@ -18,7 +18,7 @@ The input and output file types decide the action:
 |---|---|---|
 | `.xlsx` / `.json` | `.ttl` (or another rdflib format via `--format`) | generate the ontology, with its SHACL shapes if the project has any |
 | `.xlsx` | `.json` | convert a workbook into a JSON project (shape sheets included) |
-| `.ttl`, `.owl`, `.rdf`, `.xml`, `.nt`, `.n3`, `.jsonld` | `.json` | import an ontology and its SHACL shapes into a JSON project |
+| `.ttl`, `.trig` (union of all graphs), `.owl`, `.rdf`, `.xml`, `.nt`, `.n3`, `.jsonld` | `.json` | import an ontology and its SHACL shapes into a JSON project |
 
 ## Workflow
 

@@ -57,8 +57,9 @@ import, and mapped imports need the local server.
 
    The browser keeps every open project until you close its tab, also
    between saves, so a reload or a closed page loses nothing and does not
-   ask. Two marks tell the states apart. A filled dot on the tab and
-   "Unsaved changes" in the status bar: changed since the last Save. A
+   ask. Two marks tell the states apart. A filled dot on a project's tab
+   and "Unsaved changes" in the status bar: that project changed since its
+   last Save. Each project shows its own dot and status. A
    hollow dot and "changed since <file>" or "not exported to a file":
    saved in the browser, but in no file yet. Closing a tab removes its
    project from the browser, so it asks first while the project or a
@@ -73,7 +74,49 @@ import, and mapped imports need the local server.
    asks first. Turtle and instance data exports are downloads and are
    treated the same.
 
-**Open ▸ Open project…** (the folder icon, Ctrl+O) accepts a saved JSON project and supported RDF files (`.ttl`,
+### Choosing graphs in a TriG file
+
+Use **Open ▸ Open project…** for TriG. Choose the graphs to import.
+Each can hold any combination of classes, properties, individuals and
+shapes. Graphs left unchecked at import stay outside the project. The
+default graph always exists and starts empty if unchecked.
+
+- Each graph is a chip in the graph row. Its eye shows or hides it; **All**
+  shows every imported graph. TBox, ABox and Shapes use that selection.
+  Switch views with the buttons at the top left, below the tabs. With
+  many graphs the row shows as many as fit; search the rest behind **+N**.
+- The chip marked ✎ is the **write target**: new edits go to that graph.
+  Click another graph's name to write there; a hidden graph is shown
+  with it and the other graphs stay as they are. The ABox inspector shows
+  the target under **Statements** (**Writes to**) and beside **Apply**.
+- Right-click a chip (long-press on touch, Shift+F10 from the keyboard)
+  for **Write new edits here**, **Show only this graph**, **Hide** and
+  **Rename…**. The **Graphs** list also has **Show only**.
+- While edits are unapplied the write target is locked: apply or discard
+  them first. Removing a statement that another graph holds shows where
+  it is, with **Switch to** that graph; after switching, remove it again.
+  The editor shows a shared statement once. Use **Inspect statements**
+  to see its origins and remove just one occurrence.
+- **Manage graphs** creates, renames and deletes named graphs. Changes
+  from the graph dialogs appear in the review panel for **Apply** or
+  **Discard**. The default graph cannot be renamed or deleted.
+- **Export ▸ TriG** includes all retained graphs, even hidden or empty
+  named graphs. Project JSON keeps their internal IDs. A backup also
+  includes external rule files. Turtle export uses the current view.
+
+The editor shows one ontology header. If several are in scope it uses the
+first named ontology by IRI. Adding to a project keeps its current header
+when still visible. With no named ontology it uses a temporary
+header. The original graph statements remain available in TriG export.
+To edit an individual ontology, use **Show only this graph** on its chip first.
+
+**Open instance data**, standalone rule binding and file validation still
+use a Turtle union of the chosen graphs. Use **Open project** when source
+graph membership matters. A traditional project exports components as
+separate TriG graphs. To convert a project with several independent ABox
+datasets, export TriG and reopen it as a project.
+
+**Open ▸ Open project…** (the folder icon, Ctrl+O) accepts a saved JSON project and supported RDF files (`.ttl`, `.trig`,
 `.owl`, `.rdf`, `.xml`, `.nt`, `.n3`, `.jsonld`). An RDF file opens as a new
 editable JSON project; the source file is not changed. Review any `not
 imported` notes after conversion, because some source triples may not fit the
@@ -82,8 +125,8 @@ editable project format.
 ### Define a class with Manchester syntax
 
 Select a class and enter an expression in **Equivalent class definition**. For
-example, declare `ex:Person` and the object property `ex:hasChild`, then give
-`ex:Parent` the definition `ex:Person and (ex:hasChild some ex:Person)`. The
+example, in the building ontology give a new class `ex:WindowedRoom` the
+definition `ex:Room and (ex:hasWindow some ex:Window)`. The
 condition determines exactly who belongs to the class. The **Restrictions**
 rows below it give subclass conditions.
 
@@ -99,7 +142,7 @@ the corresponding JSON and Excel field in the [project format guide](json-format
 
 ### Browse instance data
 
-**Open ▸ Open instance data…** reads a Turtle file of individuals (an ABox) and binds
+**Open ▸ Open instance data…** reads a Turtle or TriG file of individuals (an ABox) and binds
 it to the open project. It needs no ontology header, TBox or SHACL shapes, so a
 dataset can also be opened alone in an empty tab. The file is checked on the
 local server; a file that does not parse shows the error and leaves the
@@ -124,9 +167,20 @@ Instances carry a round light-blue **I** mark and classes a square **C** mark, o
 canvas, on the class names in ABox cards and in the legend, so ABox and TBox nodes are told
 apart in either view.
 
-Dropping a `.ttl` file onto the **ABox** view binds it as instance data, like
-**Open ▸ Open instance data**; in the other views a dropped file opens as a
-project.
+### Drop an RDF file
+
+Drop a file in **TBox**, **ABox** or **Shapes**. For TriG, select the source
+graphs first. Review the counts and choose how to import the selection.
+
+- **Open as new project** keeps the selected graphs separate with their
+  ontology, instances and shapes.
+- **Add to current project** combines the selected statements in one
+  existing or new graph. Choose **Undo** to reverse the whole addition.
+- **Import instance data only** skips the ontology and shapes. It adds a
+  dataset to an ordinary project or writes to the chosen graph in a graph
+  project. ABox preselects this option when the file contains instances.
+
+The explicit **Open** menu commands keep their own import workflows.
 
 The **ABox** view shows one dataset at a time. The chip above the graph
 and the dot in the **Datasets** list name the active dataset; click another
@@ -188,19 +242,32 @@ switching back to **ABox**, restores the graph's selection and view.
 
 ### Infer individual types and links
 
-Choose a dataset in **ABox** and click **Run reasoning**. The local server
-applies OWL 2 RL rules to the current ontology and the dataset's applied
-statements. For example, if `Parent` is equivalent to `Guardian`, an individual
-asserted to be a `Guardian` appears as a `Parent` on an orange line in its card
-and under **Inferred types** in the inspector. A property chain such as
-`hasChild o hasChild` can infer a `hasGrandchild` link. Inferred links appear
+Click **Run reasoning**, pinned at the right of the project tab row in every
+view. The dialog names the active project and offers **TBox only**, which needs
+no dataset, or the TBox with the active dataset when the project has one. The local server
+applies OWL 2 RL rules to the current ontology and, if chosen, the dataset's
+applied statements. For example, with `ex:WindowedRoom` defined as above, a room that
+has a window appears as a `WindowedRoom` on an orange line in its card and
+under **Inferred types** in the inspector. The example also gives
+`ex:hasSpace` the property chain `ex:hasStorey o ex:hasSpace`, so a building
+gets an inferred `hasSpace` link to each space on its storeys. Inferred links appear
 as dashed orange arrows in the neighbourhood and as navigable references under
 **Inferred links**. The **Statements** editor and exports keep the asserted data.
 
-![The family canvas shows inferred Parent types and links between ZhangSan and both grandchildren](images/family-inference.png)
+![The building canvas shows RM-101 inferred as a WindowedRoom and inferred hasSpace links from HQ to its rooms](images/building-inference.png)
 
-Run again after editing the ontology, applying dataset edits, or switching
-datasets. Each of these changes clears the results. The run uses the active
+TBox results (inferred subclasses, equivalent classes, subproperties, conflicts
+and unsatisfiable classes) are listed in the dialog, not on the ABox graph. Each
+project tab keeps its own last run and shows its state; a reply that arrives
+after you switch tabs belongs to the project that started it. After you edit
+the ontology or the dataset the run read, the results are marked **Outdated**.
+They stay in the dialog but leave the graph and inspector until you run again.
+Switching to another dataset does not outdate them. Inferred statements show
+only on the dataset the run read, and they return when you switch back, if that
+dataset is unchanged. To see the last results again, click the scope button on
+the tab row to reopen the dialog. Its label is **Reasoning results** once a run
+has finished, **Reasoning…** while it runs, **Reasoning failed** after an error
+and **Run reasoning** before any run. The run uses the active
 ontology and dataset only. It leaves imports unresolved and omits generic
 types such as `owl:Thing` from the display. The reasoning request allows up to
 10 MB for the ontology project and a separate 20 MB for the Turtle snapshot.
@@ -301,8 +368,8 @@ SHACL shapes describe what instance data must look like, for example "every
 room has exactly one identifier such as RM-101". The ontology says what the
 terms mean; the shapes check a data file that uses them.
 
-1. Click **Shapes** in the header. The Shapes view replaces the canvas until
-   you click **TBox**; the sidebar lists node shapes and shared property
+1. Click **Shapes** in the view switch below the project tabs. The Shapes view
+   replaces the canvas until you click **TBox**; the sidebar lists node shapes and shared property
    shapes first.
 2. Click **+ Node shape**, or **+ Node shape** in a class's inspector to start
    with that class as the target. A node shape picks its focus nodes: the
@@ -352,7 +419,7 @@ terms mean; the shapes check a data file that uses them.
    bound rule files, and its report also marks the instances in the ABox view.
    With several datasets, **All bound datasets** checks each one; the Shapes
    view shows the first that does not conform. Choose **A data file**, or
-   bind no dataset, to choose or drop a file (`.ttl`, `.nt`, `.n3`,
+   bind no dataset, to choose or drop a file (`.ttl`, `.trig`, `.nt`, `.n3`,
    `.jsonld`, `.rdf`, `.owl` or `.xml`) instead; a file is checked with the
    project's own shapes only.
    Keep **Add this ontology to the data** checked (the default) when the data
@@ -418,8 +485,8 @@ dataset:
 
 - It names the rule file of each result and the blank node it found (`_:b3`, not
   just "a blank node"). Click a result to open its instance.
-- Instances with results carry a count in the list and on their card; **N with
-  results** above the list shows only those. The inspector lists the selected
+- Instances with results carry a count in the list and on their card; the **N ⚠** chip
+  above the list (tooltip: "N with results") shows only those. The inspector lists the selected
   instance's results under **Validation**.
 - After an edit to the data, the shapes or the rule files, the report says it is
   out of date and the marks are hidden until you validate again.
@@ -568,6 +635,7 @@ A new project, and one imported from RDF, exports each part to its own file:
 
 | Export item | File | Holds |
 |---|---|---|
+| **TriG** | `<name>.trig` | Graph projects keep the imported graphs. Other projects get a named graph per nonempty component. |
 | **Ontology · TBox** | `<name>.ttl` | The ontology |
 | **Shapes · SHACL** | `<name>.shapes.ttl` | The project's shapes, without an ontology header |
 | **Instance data · ABox** | the dataset's name | The active dataset |
@@ -629,7 +697,7 @@ for catalog behavior and [Project format](json-format.md) for validation rules.
 
 ### Validate instance data from the command line
 
-`--validate-data FILE` checks an instance data file (`.ttl`, `.nt`, `.n3`,
+`--validate-data FILE` checks an instance data file (`.ttl`, `.trig`, `.nt`, `.n3`,
 `.jsonld`, `.rdf`, `.owl` or `.xml`) against the input project's SHACL shapes,
 the same check as **Validate data…** in Semantic Loom. The input must be a JSON
 project or a workbook; the output is written first, as without the option:
@@ -728,7 +796,9 @@ server is intended for local use.
 | `POST /api/backup` | Project, dataset snapshots, selection and bound rule texts as JSON | Portable `.loom.zip` archive |
 | `POST /api/restore` | Portable backup ZIP | Checked project, rules and datasets with their instance indexes |
 | `POST /api/bundle` | A `projects` list of named JSON projects | ZIP of Turtle files and a relative-path catalog |
-| `POST /api/instance-data` | Turtle text | `triples`, `subjects` (each with its `statements` as predicate and value pairs; literals in N3 form, blank nodes as `_:bN`) and the file's declared `prefixes`; for a file that also holds an ontology or shapes, `schema` with `header`, part `counts` and the `instances` and `shapes` as Turtle |
+| `POST /api/export-trig` | JSON with `project` and `datasets` (each with `name` and `turtle`) | A TriG document with one named graph per nonempty component. |
+| `POST /api/trig` | TriG bytes | Graph names and statement counts. Post the same bytes with `?select=0,2` for the union of graphs at those zero-based positions as Turtle. |
+| `POST /api/instance-data` | Turtle text or `application/trig` | `triples`, `subjects` (each with its `statements` as predicate and value pairs; literals in N3 form, blank nodes as `_:bN`) and the file's declared `prefixes`; for a file that also holds an ontology or shapes, `schema` with `header`, part `counts` and the `instances` and `shapes` as Turtle |
 | `POST /api/validate-shacl` | `{"project": …, "data": "<RDF text>", "format": "ttl", "includeOntology": true}` | `conforms`, `counts` by severity, and `results` (severity, focus node, path, value, message, constraint, and the shape's sheet and row) |
 
 The request and bundle limits are defined in
@@ -782,17 +852,53 @@ the proposed data against the proposed shapes. **Apply** adds the dataset
 to ABox. Undo the edits before undoing dataset creation.
 
 A client can also supply [inline Turtle](specs/mcp-rdf-sources.md) through
-`import_dataset`. One call accepts one ABox document up to 64 KiB, with
+`import_dataset`. For inline TriG, set `format` to `trig`. This combines all
+graphs before proposal review. One call accepts one ABox document up to 64 KiB, with
 at most 500 operations after expansion. Use named nodes and absolute IRIs
 or an explicit absolute base. For larger files, use **Open ▸ Open instance data**.
+
+For a graph project, use `list_graphs` to discover graph IDs, then
+`read_graph` with `graphs` and an optional subject `id`. Each statement
+lists its origins. `select_graphs` changes the visible scope and optional
+`write` ID. Pass `graphs` to individual reads to leave the view unchanged.
+Validation accepts separate `data_graphs` and `shape_graphs` arrays.
+
+Specify the target `graph` on each write to a multi-graph project.
+`create_graph`, `rename_graph` and `delete_graph` submit proposals.
+A single `propose` call can group them with row edits and statement changes.
+For example, after checking that the source contains the triple and the
+destination does not, use this operation in the proposal's `ops` list.
+
+```json
+{"op":"move","graph":"g2","to":"g3","s":"ex:room-101","p":"ex:status","o":{"value":"active"}}
+```
+
+With `export_project`, supply `graphs` and `format` set to `trig` to keep
+graph boundaries or `turtle` for their union.
 
 Ask the client to run `validate` to check a dataset without editing it
 or replacing the report in the browser. Results are paged. Each page runs
 a fresh check, so compare revisions and check `outOfDate` before combining pages.
 
+Use `run_reasoning` with a project ID and mode `tbox` or `tbox_abox` to
+start OWL 2 RL reasoning. The run shares the browser’s project reasoning status
+and leaves asserted triples untouched. Use `validate` separately for SHACL.
+Multi-graph projects require explicit `graphs`. Use `session.tabs[].visible` for the
+browser’s current scope. A different subset uses a temporary projection and
+leaves the graph selection as it was. Single-graph projects default to `g0`.
+For `tbox_abox`, supply a dataset ID in ordinary projects and when using a
+graph project’s visible scope. Omit `dataset` for temporary subsets and
+`tbox` runs.
+
+The start call returns `run_id`, `state` and `scope`. Poll
+`reasoning_status` with the project ID and the returned `run_id` to detect
+if another run replaced it. Status includes `scope`, `state`, `message`,
+`total` and `findings`. States are `none`, `pending`, `done`, `conflict`,
+`outdated` and `error`. Findings are returned 100 at a time, starting at page 0.
+
 For an explicit save request, `save_project` keeps the active project and
 datasets in this browser. To request a file, use `export_project` with
-`format` set to `json`, `ontology`, `shapes`, `abox`, `combined`, `bundle` or
+`format` set to `json`, `ontology`, `shapes`, `abox`, `combined`, `trig`, `bundle` or
 `backup`. The ABox export uses the active dataset. A bundle covers all
 non-empty ontology tabs and requires at least two. A backup covers one
 project and all its datasets. These tools accept no file path. A

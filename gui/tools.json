@@ -1,10 +1,10 @@
 {
   "about": "The tools a model uses on one open Semantic Loom page (issue #27). Reads take effect at once; every change is a proposal the user confirms in Semantic Loom. Served to MCP clients and to Semantic Loom's own chat.",
-  "instructions": "Semantic Loom edits ontologies (TBox), SHACL shapes and instance data (ABox) in the user's open browser page. Start with session. Find items with search (filter instances by type, has or lacks) and read them with read before proposing changes; follow links with neighbors rather than reading instances one by one. Use save_project or export_project only when explicitly requested. They take effect immediately on applied state, so wait for approval of any edits to include. For graph changes send all operations of one request to propose, then call proposal with wait_seconds to learn whether the checks passed, and with until: \"decided\" to learn what the user decided. If a check blocks the proposal, correct it and call propose again: that replaces only the operations of the current request, and changes from earlier requests the user has not applied stay. Use replace: true only to drop all pending changes. Ask the user when a name could mean several items. Switch tabs or datasets with select only when the user asks for it. Questions about Semantic Loom's interface: the top bar switches between three views. TBox shows the classes and properties on a canvas, with the terms listed on the left and details in the inspector on the right. ABox shows instance data: the Datasets and Instances lists (with a search field) on the left, the instance graph in the middle, the inspector on the right; a project can bind several datasets, and the active one is marked under Datasets. Shapes shows the SHACL shapes. Undo, Redo and History are in the top bar, Problems at the bottom left. Applied changes show at once (a new instance in the Instances list of its dataset in the ABox view); Save keeps the project in browser storage. Export requests a download, whose completion the page cannot verify.",
+  "instructions": "Semantic Loom edits ontologies (TBox), SHACL shapes and instance data (ABox) in the user's open browser page. Start with session. Find items with search (filter instances by type, has or lacks) and read them with read before proposing changes; follow links with neighbors rather than reading instances one by one. Use run_reasoning for OWL 2 RL and reasoning_status to poll its run_id. Use validate for SHACL checks. Use save_project or export_project only when explicitly requested. They take effect immediately on applied state, so wait for approval of any edits to include. For graph changes send all operations of one request to propose, then call proposal with wait_seconds to learn whether the checks passed, and with until: \"decided\" to learn what the user decided. If a check blocks the proposal, correct it and call propose again: that replaces only the operations of the current request, and changes from earlier requests the user has not applied stay. Use replace: true only to drop all pending changes. Ask the user when a name could mean several items. Switch tabs or datasets with select only when the user asks for it. Questions about Semantic Loom's interface: the TBox / ABox / Shapes switch at the top left, below the tabs, changes between three views. TBox shows the classes and properties on a canvas, with the terms listed on the left and details in the inspector on the right. ABox shows instance data: the Datasets and Instances lists (with a search field) on the left, the instance graph in the middle, the inspector on the right; a project can bind several datasets, and the active one is marked under Datasets. Shapes shows the SHACL shapes. Undo, Redo and History are at the right of the tab row, Problems in the status bar at the bottom left. In graph projects a graph row below the tabs shows each graph as a chip: the eye shows or hides it, the chip marked with a pen is the write target, and clicking another graph's name makes it the write target (locked while dataset edits are unapplied). Applied changes show at once (a new instance in the Instances list of its dataset in the ABox view); Save keeps the project in browser storage. Export requests a download, whose completion the page cannot verify. In graph projects call list_graphs to identify graphs. Read source statements with read_graph. Specify graph IDs explicitly on writes. Never assume the current visible scope is the write target.",
   "tools": [
     {
       "name": "session",
-      "description": "The open Semantic Loom page: its project tabs (id, file, title, revision, unsaved changes), the active tab and dataset, each project's datasets (id, name, revision, statements, prefixes, instance namespace) and bound rule files, and the pending proposal. Call this first.",
+      "description": "The open Semantic Loom page: its project tabs (id, file, title, revision, unsaved changes), the active tab and dataset, each project's datasets (id, name, revision, statements, prefixes, instance namespace) and bound rule files, and the pending proposal. Call this first. Each tab includes graphs, visible IDs and a write target.",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -31,7 +31,7 @@
     },
     {
       "name": "search",
-      "description": "Find classes, properties, datatypes, shapes or instances by IRI, prefixed name or label (case-insensitive substring). Filter instances with type (instances of a class, its subclasses included), has (properties they all have) and lacks (properties they do not have); with a filter, query is optional and only instances are searched. Returns stable references for read, neighbors and propose. Several matches for a name the user gave: ask which one.",
+      "description": "Find classes, properties, datatypes, shapes or instances by IRI, prefixed name or label (case-insensitive substring). Filter instances with type (instances of a class, its subclasses included), has (properties they all have) and lacks (properties they do not have); with a filter, query is optional and only instances are searched. Returns stable references for read, neighbors and propose. Several matches for a name the user gave: ask which one. Graph projects or an explicit graphs filter return statements with graph IDs. Scope defaults to visible graphs.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -84,6 +84,17 @@
               "type": "string"
             },
             "description": "Properties the instances must not have, e.g. a required one that is missing"
+          },
+          "graphs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "include_graph": {
+            "type": "boolean"
           }
         },
         "required": [],
@@ -92,7 +103,7 @@
     },
     {
       "name": "read",
-      "description": "Read items in full. A project row ({sheet, id}): every field, and for classes their restrictions, the shapes that target or use them and how many instances each dataset has. {sheet: \"metadata\"}: the ontology header, prefixes and imports. An instance ({dataset, iri}): its statements and incoming links, paged.",
+      "description": "Read items in full. A project row ({sheet, id}): every field, and for classes their restrictions, the shapes that target or use them and how many instances each dataset has. {sheet: \"metadata\"}: the ontology header, prefixes and imports. An instance ({dataset, iri}): its statements and incoming links, paged. Graph projects or an explicit graphs filter return statements with graph IDs. Scope defaults to visible graphs.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -139,6 +150,17 @@
               },
               "additionalProperties": false
             }
+          },
+          "graphs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "include_graph": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -149,7 +171,7 @@
     },
     {
       "name": "neighbors",
-      "description": "The neighbourhood of one instance in one call: the links within 1 or 2 steps, outgoing, incoming or both, optionally only along some properties. Returns the nodes (types, label, hops from the start; literals for the start node, for all with literals: true) and the edges. Use it instead of reading instances one by one.",
+      "description": "The neighbourhood of one instance in one call: the links within 1 or 2 steps, outgoing, incoming or both, optionally only along some properties. Returns the nodes (types, label, hops from the start; literals for the start node, for all with literals: true) and the edges. Use it instead of reading instances one by one. Graph projects or an explicit graphs filter return statements with graph IDs. Scope defaults to visible graphs.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -199,6 +221,17 @@
             "maximum": 300,
             "default": 100,
             "description": "Most nodes; truncated: true when reached"
+          },
+          "graphs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "include_graph": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -209,12 +242,23 @@
     },
     {
       "name": "rules",
-      "description": "The rules of a project: its own SHACL node and property shapes, each with the ref to use in propose (sheet node_shapes or property_shapes) and its fields, including node closure and ignored properties, language constraints, property comparisons, order and default values. These fields are editable with propose. Also lists its bound rule files (read-only, run as written).",
+      "description": "The rules of a project: its own SHACL node and property shapes, each with the ref to use in propose (sheet node_shapes or property_shapes) and its fields, including node closure and ignored properties, language constraints, property comparisons, order and default values. These fields are editable with propose. Also lists its bound rule files (read-only, run as written). Graph projects or an explicit graphs filter return statements with graph IDs. Scope defaults to visible graphs.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "project": {
             "type": "string"
+          },
+          "graphs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "include_graph": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false
@@ -222,7 +266,7 @@
     },
     {
       "name": "problems",
-      "description": "The Problems list of a project (errors, warnings, info) and each dataset's last validation report: whether it is out of date, its counts and a page of results.",
+      "description": "The Problems list of a project (errors, warnings, info) and each dataset's last validation report: whether it is out of date, its counts and a page of results. With graphs, check problems in the selected union.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -233,6 +277,14 @@
             "type": "integer",
             "minimum": 0,
             "default": 0
+          },
+          "graphs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "uniqueItems": true
           }
         },
         "additionalProperties": false
@@ -240,7 +292,7 @@
     },
     {
       "name": "validate",
-      "description": "Run SHACL on a dataset as it is now, using the project's shapes and bound rule files. Returns project and dataset revisions, counts and up to 100 results per page. Each call reruns validation. Check complete and outOfDate before interpreting conforms. Leaves selection, proposals and saved reports unchanged.",
+      "description": "Run SHACL on a dataset as it is now, using the project's shapes and bound rule files. Returns project and dataset revisions, counts and up to 100 results per page. Each call reruns validation. Check complete and outOfDate before interpreting conforms. Leaves selection, proposals and saved reports unchanged. Use data_graphs and shape_graphs to choose independent unions of graph IDs.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -256,14 +308,100 @@
             "type": "integer",
             "minimum": 0,
             "default": 0
+          },
+          "data_graphs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "shape_graphs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "uniqueItems": true
           }
         },
         "additionalProperties": false
       }
     },
     {
+      "name": "run_reasoning",
+      "description": "Start OWL 2 RL reasoning asynchronously using the same backend and project status as the browser. Returns run_id, state and scope. Poll reasoning_status with the returned run_id. Reasoning does not run SHACL validation or write asserted triples.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Project ID from session."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "tbox",
+              "tbox_abox"
+            ]
+          },
+          "graphs": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Required in multi-graph projects. Defaults to g0 in single-graph projects. Use session.tabs[].visible for the browser scope. A different subset uses a temporary projection and leaves the selection as it was."
+          },
+          "dataset": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Dataset ID required in tbox_abox for ordinary projects and the visible scope of graph projects. Omit for temporary graph subsets and tbox."
+          }
+        },
+        "required": [
+          "project",
+          "mode"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "reasoning_status",
+      "description": "Get the latest project reasoning status with scope, state, message, total and findings. States are none, pending, done, conflict, outdated and error. Returns up to 100 findings per page.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Project ID from session."
+          },
+          "run_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Run ID from run_reasoning. Rejects the request if that run was replaced."
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0,
+            "description": "Zero-based findings page."
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "propose",
-      "description": "Propose changes to the open projects and their datasets: each operation changes the project its project field names (an id from session), the active one without. One proposal can change several projects; the user confirms them together, and nothing changes until then. Projects that import each other are checked against each other's proposed state. A proposal the user has not applied stays pending: a propose after it is ready adds the new operations to it (send only the new ones); a propose while it is checking or blocked replaces only the operations added since it was last ready. replace: true withdraws all pending changes; then send the complete set. Returns structural errors at once; the rules check runs after: follow with proposal. Operations run in order, project namespaces, dataset creation and dataset namespaces first.\nTBox and shapes, following Semantic Loom's project JSON format: {op: \"create\", sheet, id, fields}; {op: \"delete\", sheet, id}; {op: \"set\", sheet, id, field, from, to} where from is the current value (a mismatch makes the proposal stale); metadata: {op: \"set\", sheet: \"metadata\", field, from, to}. Rows without an id (restrictions, unnamed property shapes) take the ref read or rules gives; a _: row's ref is its _: id.\nSheets: classes, object_properties, data_properties, annotation_properties, datatypes, restrictions, node_shapes, property_shapes (and metadata for set).\nSHACL shapes (rules lists them with their refs and fields): node_shapes fields id, targetClass, targetNode, targetSubjectsOf, targetObjectsOf, property (ids of shared property shapes), the value constraints that apply to the focus node itself (datatype, class, nodeKind, pattern, flags, minLength, maxLength, minInclusive, maxInclusive, minExclusive, maxExclusive, in, hasValue, as on property shapes but never minCount or maxCount), closed (true/false), ignoredProperties (property IRIs), severity (sh:Violation | sh:Warning | sh:Info), node (ids of other node shapes, sh:node), deactivated, name, description, message (also name_en etc.). property_shapes fields: shape (the owning node shape's id; required without an id), id (only for a shared shape), path (required: a property, or a SPARQL property path such as ^ex:p for the inverse, ex:a / ex:b, ex:a | ex:b, ex:p*, ex:p+, ex:p?, with ( ) to group and full IRIs in <>), minCount, maxCount, datatype, class, nodeKind (sh:IRI, sh:Literal, ...), pattern, flags, minLength, maxLength, minInclusive, maxInclusive, minExclusive, maxExclusive, in, hasValue, languageIn (language ranges such as en, pt-BR or *), uniqueLang (true/false), equals, disjoint, lessThan, lessThanOrEquals (each a list of property IRIs), order (decimal), defaultValue (one value), node (ids of node shapes, sh:node), qualifiedValueShape (one node shape id), qualifiedMinCount, qualifiedMaxCount (counts of the values that meet it; need qualifiedValueShape), qualifiedValueShapesDisjoint (\"true\"), severity, deactivated, message. Nested shapes: or, and, xone (ordered arrays of shape ids) and not (one id) on node and property shapes; node and qualifiedValueShape also take _: ids. A row whose id is _:label (node_shapes or property_shapes) is an anonymous shape: it has no targets, is used exactly once (by one or/and/xone/not/node/qualifiedValueShape/property value) and no shape may refer to itself, even through others; a _: property shape needs a path. Create it and the parent's reference in one action; deleting a _: row or its parent also deletes the _: rows it owns. Numbers are strings (\"1\"); values in in, hasValue, defaultValue and the range fields are literals (\"0\", \"\\\"red\\\"\") or CURIEs. Multi-valued fields (targetClass, class, in, property, node, ignoredProperties, languageIn, equals, disjoint, lessThan, lessThanOrEquals) take arrays. Write booleans as strings. Order and defaultValue have no effect on validation.\nExamples: every room needs an area: {op: \"create\", sheet: \"property_shapes\", fields: {shape: \"ex:RoomShape\", path: \"ex:area\", minCount: \"1\"}, action: \"Require ex:area on rooms\"}; a node shape: {op: \"create\", sheet: \"node_shapes\", id: \"ex:SpaceShape\", fields: {targetClass: [\"ex:Space\"]}}; a contact is a string with @ or an Address: {op: \"create\", sheet: \"node_shapes\", id: \"_:contact-or-1\", fields: {datatype: \"xsd:string\", pattern: \"@\"}, action: \"Allow an email\"}, {op: \"create\", sheet: \"node_shapes\", id: \"_:contact-or-2\", fields: {class: [\"ex:Address\"]}, action: \"Allow an email\"}, {op: \"create\", sheet: \"property_shapes\", fields: {shape: \"ex:PersonShape\", path: \"ex:contact\", or: [\"_:contact-or-1\", \"_:contact-or-2\"]}, action: \"Allow an email\"} (all in one action); a stricter count on an unnamed property shape: {op: \"set\", sheet: \"property_shapes\", id: \"<ref from rules>\", field: \"maxCount\", from: \"\", to: \"1\"}.\nNew dataset: {op: \"create_dataset\", dataset: \"people.ttl\", action: \"Create people dataset\"}. Use a unique filename, optionally iri for a separate instance namespace ending in /, # or :. Refer to this dataset by that name in the same proposal, with separate actions for triples. Inline Turtle: {op: \"import_dataset\", dataset, content, action} expands to add operations for a named dataset. One ABox-only Turtle document per call (64 KiB, 500 total operations after expansion). Use absolute IRIs or @base, no blank nodes. Prefixes are local to the document. Existing triples conflict as with add.\nInstance data: {op: \"add\" | \"remove\", dataset, s, p, o}; o is an IRI string or a literal {value, datatype?, lang?}; a change is remove + add in one action.\nNamespaces: {op: \"namespace\", target: \"project\" | \"dataset\", dataset?, prefix, iri}.\nIRIs: prefixed names, <full IRI> or full http(s) IRIs. A bare local name takes the ontology's prefix for TBox rows and the dataset's instance namespace for instances. Never mint instances in the ontology's namespace.\nGive every operation an action (a short label): operations of one action become one undo step; one action touches either the project or one dataset.",
+      "description": "Propose changes to the open projects and their datasets: each operation changes the project its project field names (an id from session), the active one without. One proposal can change several projects; the user confirms them together, and nothing changes until then. Projects that import each other are checked against each other's proposed state. A proposal the user has not applied stays pending: a propose after it is ready adds the new operations to it (send only the new ones); a propose while it is checking or blocked replaces only the operations added since it was last ready. replace: true withdraws all pending changes; then send the complete set. Returns structural errors at once; the rules check runs after: follow with proposal. Operations run in order, project namespaces, dataset creation and dataset namespaces first.\nTBox and shapes, following Semantic Loom's project JSON format: {op: \"create\", sheet, id, fields}; {op: \"delete\", sheet, id}; {op: \"set\", sheet, id, field, from, to} where from is the current value (a mismatch makes the proposal stale); metadata: {op: \"set\", sheet: \"metadata\", field, from, to}. Rows without an id (restrictions, unnamed property shapes) take the ref read or rules gives; a _: row's ref is its _: id.\nSheets: classes, object_properties, data_properties, annotation_properties, datatypes, restrictions, node_shapes, property_shapes (and metadata for set).\nSHACL shapes (rules lists them with their refs and fields): node_shapes fields id, targetClass, targetNode, targetSubjectsOf, targetObjectsOf, property (ids of shared property shapes), the value constraints that apply to the focus node itself (datatype, class, nodeKind, pattern, flags, minLength, maxLength, minInclusive, maxInclusive, minExclusive, maxExclusive, in, hasValue, as on property shapes but never minCount or maxCount), closed (true/false), ignoredProperties (property IRIs), severity (sh:Violation | sh:Warning | sh:Info), node (ids of other node shapes, sh:node), deactivated, name, description, message (also name_en etc.). property_shapes fields: shape (the owning node shape's id; required without an id), id (only for a shared shape), path (required: a property, or a SPARQL property path such as ^ex:p for the inverse, ex:a / ex:b, ex:a | ex:b, ex:p*, ex:p+, ex:p?, with ( ) to group and full IRIs in <>), minCount, maxCount, datatype, class, nodeKind (sh:IRI, sh:Literal, ...), pattern, flags, minLength, maxLength, minInclusive, maxInclusive, minExclusive, maxExclusive, in, hasValue, languageIn (language ranges such as en, pt-BR or *), uniqueLang (true/false), equals, disjoint, lessThan, lessThanOrEquals (each a list of property IRIs), order (decimal), defaultValue (one value), node (ids of node shapes, sh:node), qualifiedValueShape (one node shape id), qualifiedMinCount, qualifiedMaxCount (counts of the values that meet it; need qualifiedValueShape), qualifiedValueShapesDisjoint (\"true\"), severity, deactivated, message. Nested shapes: or, and, xone (ordered arrays of shape ids) and not (one id) on node and property shapes; node and qualifiedValueShape also take _: ids. A row whose id is _:label (node_shapes or property_shapes) is an anonymous shape: it has no targets, is used exactly once (by one or/and/xone/not/node/qualifiedValueShape/property value) and no shape may refer to itself, even through others; a _: property shape needs a path. Create it and the parent's reference in one action; deleting a _: row or its parent also deletes the _: rows it owns. Numbers are strings (\"1\"); values in in, hasValue, defaultValue and the range fields are literals (\"0\", \"\\\"red\\\"\") or CURIEs. Multi-valued fields (targetClass, class, in, property, node, ignoredProperties, languageIn, equals, disjoint, lessThan, lessThanOrEquals) take arrays. Write booleans as strings. Order and defaultValue have no effect on validation.\nExamples: every room needs an area: {op: \"create\", sheet: \"property_shapes\", fields: {shape: \"ex:RoomShape\", path: \"ex:area\", minCount: \"1\"}, action: \"Require ex:area on rooms\"}; a node shape: {op: \"create\", sheet: \"node_shapes\", id: \"ex:SpaceShape\", fields: {targetClass: [\"ex:Space\"]}}; a contact is a string with @ or an Address: {op: \"create\", sheet: \"node_shapes\", id: \"_:contact-or-1\", fields: {datatype: \"xsd:string\", pattern: \"@\"}, action: \"Allow an email\"}, {op: \"create\", sheet: \"node_shapes\", id: \"_:contact-or-2\", fields: {class: [\"ex:Address\"]}, action: \"Allow an email\"}, {op: \"create\", sheet: \"property_shapes\", fields: {shape: \"ex:PersonShape\", path: \"ex:contact\", or: [\"_:contact-or-1\", \"_:contact-or-2\"]}, action: \"Allow an email\"} (all in one action); a stricter count on an unnamed property shape: {op: \"set\", sheet: \"property_shapes\", id: \"<ref from rules>\", field: \"maxCount\", from: \"\", to: \"1\"}.\nNew dataset: {op: \"create_dataset\", dataset: \"people.ttl\", action: \"Create people dataset\"}. Use a unique filename, optionally iri for a separate instance namespace ending in /, # or :. Refer to this dataset by that name in the same proposal, with separate actions for triples. Inline RDF: {op: \"import_dataset\", dataset, content, format?, action} expands to add operations for a named dataset. Set format to turtle (default) or trig (union of all graphs). One ABox-only document per call (64 KiB, 500 total operations after expansion). Use absolute IRIs or @base, no blank nodes. Prefixes are local to the document. Existing triples conflict as with add.\nInstance data: {op: \"add\" | \"remove\", dataset, s, p, o}; o is an IRI string or a literal {value, datatype?, lang?}; a change is remove + add in one action.\nNamespaces: {op: \"namespace\", target: \"project\" | \"dataset\", dataset?, prefix, iri}.\nIRIs: prefixed names, <full IRI> or full http(s) IRIs. A bare local name takes the ontology's prefix for TBox rows and the dataset's instance namespace for instances. Never mint instances in the ontology's namespace.\nGive every operation an action (a short label): operations of one action become one undo step; one action touches either the project or one dataset. Graph projects require graph (stable ID) on each write when more than one graph exists. Use create_graph (name, optional id), rename_graph (graph,name), delete_graph (graph), add/remove (graph,s,p,o), move (graph,to,s,p,o), or create/set/delete with graph and sheet. No dataset argument for quads. Graph changes require user Apply.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -291,7 +429,17 @@
                     "remove",
                     "create_dataset",
                     "import_dataset",
-                    "namespace"
+                    "namespace",
+                    "create_graph",
+                    "rename_graph",
+                    "delete_graph",
+                    "move"
+                  ]
+                },
+                "format": {
+                  "enum": [
+                    "turtle",
+                    "trig"
                   ]
                 },
                 "content": {
@@ -372,6 +520,12 @@
                 "project": {
                   "type": "string",
                   "description": "The project (tab) this operation changes, as session lists it; default: the active project."
+                },
+                "graph": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
                 }
               },
               "required": [
@@ -427,6 +581,149 @@
       }
     },
     {
+      "name": "list_graphs",
+      "description": "Graph IDs, source names, statement counts, visible scope, write target and prefixes of one project. The default graph has an empty name.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "read_graph",
+      "description": "Page through deduplicated statements in a graph or graph union. Default scope is visible graphs. Optionally filter by subject id. Each row gives s,p,o as expanded terms (N3 for literals) and contributing graph IDs.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "graph": {
+            "type": "string"
+          },
+          "graphs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "id": {
+            "type": "string"
+          },
+          "include_graph": {
+            "type": "boolean"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "select_graphs",
+      "description": "Change the visible graphs and optionally the write target in one project. Refused while the project has unapplied dataset edits; they must be applied or discarded first. Only on explicit request.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "graphs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "write": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "graphs"
+        ]
+      }
+    },
+    {
+      "name": "create_graph",
+      "description": "Propose a new named graph. Requires user Apply. Name is an absolute IRI or _:label. Optional stable id.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ]
+      }
+    },
+    {
+      "name": "rename_graph",
+      "description": "Propose a new name for a named graph, retaining its ID. Requires user Apply.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "graph": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "graph",
+          "name"
+        ]
+      }
+    },
+    {
+      "name": "delete_graph",
+      "description": "Propose deleting a named graph and its statements. Requires user Apply.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "graph": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "graph"
+        ]
+      }
+    },
+    {
       "name": "save_project",
       "description": "Only on explicit request. Immediately save the active project and its datasets in this browser (no file). Pending proposal edits are excluded. Check session first.",
       "inputSchema": {
@@ -437,7 +734,7 @@
     },
     {
       "name": "export_project",
-      "description": "Only on explicit request. Request a browser download of applied state. Check session first. Active project: json (project only), ontology (TBox Turtle), shapes (SHACL Turtle), abox (active dataset), combined (TBox, SHACL and active dataset if present), backup (project backup). Bundle downloads ALL non-empty ontology tabs with their catalog (minimum two, no ABox). No paths or file handles. Download completion is unconfirmed.",
+      "description": "Only on explicit request. Request a browser download of applied state. Check session first. Active project: json (project only), ontology (TBox Turtle), shapes (SHACL Turtle), abox (active dataset), combined (TBox, SHACL and active dataset if present), trig (all retained graphs or one graph per project component), backup (project backup). Bundle downloads ALL non-empty ontology tabs with their catalog (minimum two, no ABox). No paths or file handles. Download completion is unconfirmed. With graphs choose trig for original graph names or turtle for a union. TriG includes all source graphs by default on graph projects.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -448,9 +745,19 @@
               "shapes",
               "abox",
               "combined",
+              "trig",
               "bundle",
-              "backup"
+              "backup",
+              "turtle"
             ]
+          },
+          "graphs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "uniqueItems": true
           }
         },
         "required": [

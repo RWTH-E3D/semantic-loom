@@ -14,10 +14,15 @@ from datetime import datetime, timedelta, timezone, date
 from io import BytesIO
 from pathlib import Path
 import pandas as pd
-from rdflib import BNode, Graph, Namespace, URIRef, Literal
+from rdflib import BNode, Dataset, Graph, Namespace, URIRef, Literal
 from rdflib.collection import Collection
 from rdflib.compare import isomorphic
+from rdflib.graph import DATASET_DEFAULT_GRAPH_ID
 from rdflib.namespace import RDF, RDFS, OWL, XSD, SKOS, DCTERMS, SH
+from rdflib.plugins.parsers.notation3 import (
+    BadSyntax, RDFSink, decimal_syntax, exponent_syntax, integer_syntax,
+)
+from rdflib.plugins.parsers.trig import TrigSinkParser
 from rdflib.plugins.serializers.turtle import _GEN_QNAME_FOR_DT, TurtleSerializer
 from rdflib.term import _is_valid_uri
 
@@ -2184,7 +2189,7 @@ def _normalized_project(sheets: dict[str, list[tuple[int, dict]]]) -> dict:
     return project
 
 
-RDF_SUFFIXES = {".ttl": "turtle", ".owl": "xml", ".rdf": "xml", ".xml": "xml",
+RDF_SUFFIXES = {".ttl": "turtle", ".trig": "trig", ".owl": "xml", ".rdf": "xml", ".xml": "xml",
                 ".nt": "nt", ".n3": "n3", ".jsonld": "json-ld"}
 
 
@@ -2213,17 +2218,195 @@ def reject_remote_jsonld_contexts(data: str) -> None:
     walk(document)
 
 
+class LexicalSink(RDFSink):
+    """An RDFLib parser sink that keeps literals' lexical forms and the declared prefixes."""
+
+    def __init__(self, graph):
+        super().__init__(graph)
+        self.prefixes = {}  # as declared in the file, in order; a later declaration wins
+
+    def bind(self, pfx, uri):
+        self.prefixes[pfx] = uri.decode() if isinstance(uri, bytes) else str(uri)
+
+    def setDefaultNamespace(self, uri):
+        self.bind("", uri)
+
+    def newLiteral(self, s, dt, lang):
+        return Literal(s, datatype=dt, lang=lang, normalize=False)
+
+    def newSymbol(self, iri):
+        if re.search(r'[\x00-\x20<>"{}|^\x60\\]', iri):
+            raise ValueError(f"Invalid IRI {iri!r}")
+        return super().newSymbol(iri)
+
+    def makeStatement(self, quadruple, why=None):
+        _, predicate, subject, obj = quadruple
+        # RDFLib's N3 parser also permits generalized RDF in Turtle mode.
+        if not isinstance(subject, (URIRef, BNode)):
+            raise ValueError("A Turtle subject must be an IRI or a blank node")
+        if not isinstance(predicate, (URIRef, tuple)):  # RDFLib represents Turtle's 'a' as a tuple.
+            raise ValueError("A Turtle predicate must be an IRI")
+        super().makeStatement(quadruple, why)
+
+
+class LexicalNumbers:
+    """Parser mixin: bare numbers keep their lexical form.
+
+    RDFLib normally converts bare numbers to Python values before creating RDF
+    literals, which loses signs, zero padding and exponent spelling.
+    """
+
+    def nodeOrLiteral(self, argstr, i, res):
+        i = self.skipSpace(argstr, i)
+        if i < 0:
+            return -1
+        if argstr[i] in "+-.0123456789":
+            for syntax, datatype in ((exponent_syntax, XSD.double), (decimal_syntax, XSD.decimal),
+                                     (integer_syntax, XSD.integer)):
+                match = syntax.match(argstr, i)
+                if match:
+                    res.append(Literal(match[0], datatype=datatype, normalize=False))
+                    return match.end()
+        return super().nodeOrLiteral(argstr, i, res)
+
+
+class _TrigSink(LexicalSink):
+    """Statements outside a graph block go to the default graph; named graphs are kept in source order."""
+
+    def __init__(self, dataset: Dataset):
+        # RDFLib uses urn:x-rdflib:default internally. It is also a legal
+        # named graph in user data. Give the parser a private default graph
+        # and keep that IRI in the name table only when explicitly supplied.
+        super().__init__(dataset.graph(BNode()))
+        self.dataset = dataset
+        self.contexts: dict = {}  # source identifier -> graph, in first occurrence order
+
+    def newGraph(self, identifier):
+        if identifier == self.graph.identifier:
+            return self.graph
+        if identifier not in self.contexts:
+            key = BNode() if identifier == DATASET_DEFAULT_GRAPH_ID else identifier
+            self.contexts[identifier] = self.dataset.graph(key)
+        return self.contexts[identifier]
+
+
+class _TrigParser(LexicalNumbers, TrigSinkParser):
+    pass
+
+
+DEFAULT_GRAPH_NAME = ""  # the name /api/trig and parse_trig give the default graph
+
+
+class TrigData:
+    """A parsed TriG document: its graphs, default first, then named graphs in source order.
+
+    Blank node labels are scoped to the document, so a blank node written in two
+    graphs is one node in both. ``names`` are the graphs' display names: "" for the
+    default graph, the IRI of a named graph, and ``_:label`` for a blank graph name
+    (its source label, or ``_:g1``, ``_:g2``, ... in order of appearance for ``[]``),
+    so reparsing the same bytes gives the same names in the same order.
+    """
+
+    def __init__(self, dataset: Dataset, graphs: list, names: list[str], prefixes: dict[str, str]):
+        self.dataset, self.graphs, self.names, self.prefixes = dataset, graphs, names, prefixes
+
+    def graph(self, index: int) -> Graph:
+        """The statements of one graph, as a plain graph with the document's prefixes."""
+        return self.union([index])
+
+    def union(self, indices=None) -> Graph:
+        """The union of the graphs at ``indices`` (all graphs when None), with the document's prefixes."""
+        if indices is None:
+            indices = range(len(self.graphs))
+        union = Graph()
+        for prefix, namespace in self.prefixes.items():
+            union.bind(prefix, namespace, override=True, replace=True)
+        for index in indices:
+            for triple in self.dataset.graph(self.graphs[index]):
+                union.add(triple)
+        return union
+
+    def select(self, indices) -> Graph:
+        """The union of the selected graphs; indices must be valid and not empty."""
+        indices = list(indices)
+        if not indices:
+            raise ValueError("Select at least one graph")
+        for index in indices:
+            if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(self.graphs):
+                raise ValueError(f"There is no graph {index!r}: the dataset has {len(self.graphs)} graphs")
+        return self.union(dict.fromkeys(indices))
+
+    def summaries(self) -> list[dict]:
+        """Per graph: its name and how many statements are ontology, shapes and instances."""
+        result = []
+        for index, name in enumerate(self.names):
+            graph = self.graph(index)
+            parts = schema_split(graph)
+            if parts is None:
+                counts = {"ontology": 0, "shapes": 0, "instances": len(graph)}
+            else:
+                counts = {"ontology": len(parts["ontology"]), "shapes": parts["shape_count"],
+                          "instances": len(parts["instances"])}
+            result.append({"name": name, **counts, "total": len(graph)})
+        return result
+
+
+def parse_trig(data: bytes | str, base: str = "https://example.invalid/") -> TrigData:
+    """Parse TriG into a dataset, keeping literals' lexical forms, prefixes and shared blank nodes.
+
+    Browser uploads don't expose the original file path, so relative IRIs resolve
+    against a stable base unless the document declares its own.
+    """
+    text = data.decode("utf-8-sig") if isinstance(data, bytes) else data
+    dataset = Dataset()
+    sink = _TrigSink(dataset)
+    parser = _TrigParser(sink, baseURI=base, turtle=True)
+    try:
+        parser.loadBuf(text)
+    except BadSyntax as exc:
+        raise ValueError(f"Could not parse TriG: {exc}") from exc
+    except IndexError as exc:
+        raise ValueError(f"Could not parse TriG: at line {parser.lines + 1}, incomplete statement") from exc
+    except Exception as exc:
+        raise ValueError(f"Could not parse TriG: at line {parser.lines + 1}, {exc}") from exc
+    labels = {node: f"_:{label}" for label, node in parser._anonymousNodes.items()}
+    taken, generated = set(labels.values()), 0
+    names = [DEFAULT_GRAPH_NAME]
+    for identifier in sink.contexts:
+        if isinstance(identifier, BNode):
+            if identifier not in labels:
+                generated += 1
+                while f"_:g{generated}" in taken:
+                    generated += 1
+                labels[identifier] = f"_:g{generated}"
+            names.append(labels[identifier])
+        else:
+            names.append(str(identifier))
+    keys = [sink.graph.identifier, *(graph.identifier for graph in sink.contexts.values())]
+    return TrigData(dataset, keys, names, sink.prefixes)
+
+
+def parse_rdf_data(data: str, fmt: str, base: str | None = None) -> Graph:
+    """Parse RDF text in an rdflib format; a TriG dataset is read as the union of its graphs."""
+    if fmt == "json-ld":
+        reject_remote_jsonld_contexts(data)
+    if fmt == "trig":
+        return parse_trig(data, base or "https://example.invalid/").union()
+    return Graph().parse(data=data, format=fmt, publicID=base)
+
+
 def load_rdf(path: Path) -> Graph:
-    """Parse a supported RDF file, choosing its rdflib format from the suffix."""
+    """Parse a supported RDF file, choosing its rdflib format from the suffix.
+
+    A .trig dataset is read as the union of its default and named graphs.
+    """
     path = Path(path)
     fmt = RDF_SUFFIXES.get(path.suffix.lower())
     if fmt is None:
         raise ValueError(f"Unsupported RDF input suffix {path.suffix!r}")
     try:
-        if fmt == "json-ld":
-            data = path.read_text(encoding="utf-8")
-            reject_remote_jsonld_contexts(data)
-            return Graph().parse(data=data, format=fmt)
+        if fmt in ("json-ld", "trig"):
+            return parse_rdf_data(path.read_text(encoding="utf-8"), fmt, path.resolve().as_uri())
         return Graph().parse(path, format=fmt)
     except ValueError as exc:
         if str(exc) == "remote JSON-LD contexts are not supported; inline the context":
@@ -3777,7 +3960,7 @@ def write_graph(graph: Graph, output_path: Path, fmt: str, force: bool = False) 
         graph.bind(prefix, namespace)
     data = serialize_turtle(graph) if fmt in ("turtle", "ttl", "text/turtle") else graph.serialize(format=fmt)
     try:
-        check = Graph().parse(data=data, format=fmt)
+        check = parse_rdf_data(data, fmt)
     except Exception as e:
         raise ValueError(f"serialized {fmt} output failed to parse back: {e}") from e
     if len(check) != len(graph):
@@ -4051,9 +4234,7 @@ def validate_sources(sheets: dict, data_graph: Graph | None, rule_sets: list[dic
             sources.append({**source, "status": "error", "message": f"Unsupported rule file format {fmt_name!r}"})
             continue
         try:
-            if fmt == "json-ld":
-                reject_remote_jsonld_contexts(text)
-            shapes = Graph().parse(data=text, format=fmt)
+            shapes = parse_rdf_data(text, fmt)
         except Exception as exc:
             sources.append({**source, "status": "error", "message": f"Could not parse the rules as {fmt}: {exc}"})
             continue
@@ -4095,7 +4276,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "input",
         type=Path,
-        help="Input Excel, JSON, .ttl, .owl, .rdf, .xml, .nt, .n3 or .jsonld",
+        help="Input Excel, JSON, .ttl, .trig (the union of its graphs), .owl, .rdf, .xml, .nt, .n3 or .jsonld",
     )
     parser.add_argument(
         "output",
@@ -4136,7 +4317,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--validate-data",
         type=Path,
         metavar="FILE",
-        help="After writing the output, validate this instance data file (.ttl, .nt, .jsonld, ...) against "
+        help="After writing the output, validate this instance data file (.ttl, .trig, .nt, .jsonld, ...) against "
              f"the project's SHACL shapes; exit status {EXIT_NOT_CONFORMING} if it does not conform",
     )
     parser.add_argument(

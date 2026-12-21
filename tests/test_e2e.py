@@ -461,7 +461,7 @@ def test_abox_open_large(tmp_path):
 
 @pytest.mark.skipif(bool(_SKIP), reason=_SKIP)
 def test_abox_drop():
-    """A Turtle file dropped on the ABox view binds as instance data, not as an ontology."""
+    """RDF drops across views preview the same choices and preserve the selected scope."""
     assert not _LAUNCH_ERROR, _LAUNCH_ERROR
     server_module = _module("gui_server_abox_drop", "gui-server.py")
     server = server_module.create_server(0, {})
@@ -470,6 +470,24 @@ def test_abox_drop():
     try:
         env = {**os.environ, "BASE_URL": f"http://127.0.0.1:{server.server_port}/"}
         run = subprocess.run([NODE, "abox-drop.test.js"], cwd=E2E, env=env, capture_output=True, text=True, timeout=180)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+@pytest.mark.skipif(bool(_SKIP), reason=_SKIP)
+def test_workspace_layout(tmp_path):
+    """Issue #78: header, project tabs with status dots, view switch in the left column, status bar."""
+    assert not _LAUNCH_ERROR, _LAUNCH_ERROR
+    server_module = _module("gui_server_workspace_layout", "gui-server.py")
+    server = server_module.create_server(0, {})
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        env = {**os.environ, "BASE_URL": f"http://127.0.0.1:{server.server_port}/", "OUT_DIR": str(tmp_path / "layout")}
+        run = subprocess.run([NODE, "workspace-layout.test.js"], cwd=E2E, env=env, capture_output=True, text=True, timeout=180)
     finally:
         server.shutdown()
         server.server_close()
@@ -718,6 +736,18 @@ def test_mixed_import(tmp_path):
     assert isomorphic(without_shape_typing(separate), generator.subgraph(source, set(source) - unassigned))
     forms = {(str(o), str(o.datatype).rsplit("#", 1)[-1]) for o in combined.objects() if isinstance(o, Literal)}
     assert {("007", "integer"), ("1", "boolean"), ("20.00", "decimal")} <= forms, forms
+    # The TriG export holds the same parts, each in a named graph (#69).
+    import rdflib
+    saved, rdflib.NORMALIZE_LITERALS = rdflib.NORMALIZE_LITERALS, False  # keep lexical forms, as parse() does
+    try:
+        trig = rdflib.Dataset().parse(data=(out / "mixed-building.trig").read_text(encoding="utf-8"), format="trig")
+    finally:
+        rdflib.NORMALIZE_LITERALS = saved
+    graphs = {str(g.identifier): g for g in trig.graphs() if len(g)}
+    base = "https://example.org/building/graph/"
+    assert set(graphs) == {base + "ontology", base + "shapes", base + "data/mixed-building.instances"}
+    assert isomorphic(graphs[base + "ontology"], ontology) and isomorphic(graphs[base + "shapes"], shapes)
+    assert isomorphic(graphs[base + "data/mixed-building.instances"], instances)
 
 
 @pytest.mark.skipif(bool(_SKIP), reason=_SKIP)
@@ -826,3 +856,26 @@ def test_project_backup(tmp_path):
         server.server_close()
         thread.join()
     assert run.returncode == 0, run.stdout + run.stderr
+
+
+@pytest.mark.skipif(bool(_SKIP), reason=_SKIP)
+def test_trig_import(tmp_path):
+    """Issue #70: .trig files open through the graph picker and the Turtle workflows."""
+    assert not _LAUNCH_ERROR, _LAUNCH_ERROR
+    server_module = _module("gui_server_trig", "gui-server.py")
+    server = server_module.create_server(0, {})
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        env = {**os.environ, "BASE_URL": f"http://127.0.0.1:{server.server_port}/", "OUT_DIR": str(tmp_path / "trig")}
+        run = subprocess.run([NODE, "trig.test.js"], cwd=E2E, env=env, capture_output=True, text=True, timeout=180)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+@pytest.mark.skipif(not NODE, reason="needs Node")
+def test_graph_queries_node():
+    subprocess.run([NODE, "graph-queries.test.js"], cwd=E2E, check=True, timeout=30)

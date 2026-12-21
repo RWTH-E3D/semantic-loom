@@ -1,0 +1,21 @@
+@prefix ex: <https://example.org/onto#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<https://example.org/graphs/schema> {
+  <https://example.org/onto> a owl:Ontology .
+  ex:Room a owl:Class .
+  ex:Sensor a owl:Class .
+}
+
+<https://example.org/graphs/data> {
+  ex:room-101 a ex:Room ; rdfs:label "Room 101" .
+  ex:sensor-1 a ex:Sensor ; rdfs:label "Sensor 1" .
+}
+
+<https://example.org/graphs/rules> {
+  ex:RoomShape a sh:NodeShape ;
+    sh:targetClass ex:Room ;
+    sh:property [ sh:path rdfs:label ; sh:minCount 1 ] .
+}

@@ -19,10 +19,9 @@ from urllib.parse import parse_qs, quote, urlsplit
 from owlrl import DeductiveClosure, OWLRL_Semantics
 from owlrl.Namespaces import ERRNS
 from rdflib import BNode, Graph, Literal, URIRef
-from rdflib.namespace import OWL, RDF, RDFS, XSD
-from rdflib.plugins.parsers.notation3 import (
-    BadSyntax, RDFSink, SinkParser, decimal_syntax, exponent_syntax, integer_syntax,
-)
+from rdflib.collection import Collection
+from rdflib.namespace import OWL, RDF, RDFS
+from rdflib.plugins.parsers.notation3 import BadSyntax, SinkParser
 
 ROOT = Path(__file__).resolve().parent.parent
 try:
@@ -56,6 +55,8 @@ loom_backup = _load_sibling("loom_backup")
 mcp_bridge = _load_sibling("mcp_bridge")
 model_api = _load_sibling("model_api")
 model_chat = _load_sibling("model_chat")
+trig_export = _load_sibling("trig_export")
+graph_store = _load_sibling("graph_store")
 _MODEL_ENDPOINTS = {"/api/models", "/api/models/test"}
 
 
@@ -63,34 +64,14 @@ class BundleTooLarge(ValueError):
     """The bundle's Turtle files together exceed MAX_BUNDLE_TURTLE."""
 
 
-class InstanceSink(RDFSink):
+class InstanceSink(generator.LexicalSink):
     def __init__(self, graph):
         super().__init__(graph)
-        self.prefixes = {}  # as declared in the file, in order; a later declaration wins
         self.blank_ids: dict[BNode, str] = {}
 
-    def bind(self, pfx, uri):
-        self.prefixes[pfx] = uri.decode() if isinstance(uri, bytes) else str(uri)
-
-    def setDefaultNamespace(self, uri):
-        self.bind("", uri)
-
-    def newLiteral(self, s, dt, lang):
-        return Literal(s, datatype=dt, lang=lang, normalize=False)
-
-    def newSymbol(self, iri):
-        if re.search(r'[\x00-\x20<>"{}|^\x60\\]', iri):
-            raise ValueError(f"Invalid IRI {iri!r}")
-        return super().newSymbol(iri)
-
     def makeStatement(self, quadruple, why=None):
-        _, predicate, subject, obj = quadruple
-        # RDFLib's N3 parser also permits generalized RDF in Turtle mode.
-        if not isinstance(subject, (URIRef, BNode)):
-            raise ValueError("A Turtle subject must be an IRI or a blank node")
-        if not isinstance(predicate, (URIRef, tuple)):  # RDFLib represents Turtle's 'a' as a tuple.
-            raise ValueError("A Turtle predicate must be an IRI")
         super().makeStatement(quadruple, why)
+        _, _, subject, obj = quadruple
         # Assign display IDs in statement order so reparsing the original
         # bytes reproduces them, including for anonymous nodes and lists.
         for term in (subject, obj):
@@ -98,21 +79,8 @@ class InstanceSink(RDFSink):
                 self.blank_ids.setdefault(term, f"_:b{len(self.blank_ids) + 1}")
 
 
-class InstanceTurtleParser(SinkParser):
-    def nodeOrLiteral(self, argstr, i, res):
-        # RDFLib normally converts bare numbers to Python values before creating
-        # RDF literals, which loses signs, zero padding and exponent spelling.
-        i = self.skipSpace(argstr, i)
-        if i < 0:
-            return -1
-        if argstr[i] in "+-.0123456789":
-            for syntax, datatype in ((exponent_syntax, XSD.double), (decimal_syntax, XSD.decimal),
-                                     (integer_syntax, XSD.integer)):
-                match = syntax.match(argstr, i)
-                if match:
-                    res.append(Literal(match[0], datatype=datatype, normalize=False))
-                    return match.end()
-        return super().nodeOrLiteral(argstr, i, res)
+class InstanceTurtleParser(generator.LexicalNumbers, SinkParser):
+    pass
 
 
 def parse_instance_turtle(data: bytes, *, source_ids: bool = False) -> tuple[Graph, dict[str, str], dict[BNode, str]]:
@@ -164,17 +132,161 @@ def inspect_instance_turtle(data: bytes) -> dict:
     return result
 
 
-def infer_individual_assertions(ontology: Graph, data: Graph, blank_ids: dict[BNode, str]) -> dict:
-    """Return new named types and object property links for browsable instance nodes."""
-    asserted = ontology + data
+def trig_dataset(data: bytes, select: str | None = None) -> dict:
+    """List a TriG dataset's graphs, or with ``select`` ("0,2") give the union of those graphs as Turtle.
+
+    The listing is {"graphs": [{"name", "ontology", "shapes", "instances", "total"}]}, the
+    default graph first (name ""), then the named graphs in source order. Indices refer to
+    that order, which reparsing the same bytes reproduces.
+    """
+    dataset = generator.parse_trig(data)
+    if select is None:
+        return {"graphs": dataset.summaries()}
+    indices = []
+    for part in select.split(","):
+        part = part.strip()
+        if not re.fullmatch(r"[0-9]+", part):
+            raise ValueError("select must list graph indices, e.g. select=0,1")
+        indices.append(int(part))
+    return {"turtle": generator.serialize_turtle(dataset.select(indices), lexical=True)}
+
+
+def _editor_graph(snapshot):
+    """Rebuild only what the row editor represents. Unassigned quads stay in the store."""
+    graph = build_project(snapshot["project"])
+    for text in snapshot.get("data", []):
+        graph += parse_instance_turtle(text.encode())[0]
+    return graph
+
+
+def graph_request(body):
+    """Stateless graph operations. The page owns the document and its revision."""
+    if not isinstance(body, dict):
+        raise ValueError("Expected a graph request object")
+    action = body.get("action")
+    if action == "from_datasets":
+        # Reuse the export mapping so separate datasets never collapse into one graph.
+        return {"store": graph_store.parse(generator, combined_trig(body))}
+    if action == "init":
+        graph = _editor_graph(body["after"])
+        text = generator.serialize_turtle(graph, lexical=True)
+        return {"store": graph_store.parse(generator, text.encode())}
+    store = body["store"]
+    ids = body.get("graphs", store["visible"])
+    if action in ("preview", "instances"):
+        graph = graph_store.project(generator, store, ids)
+        parts = generator.schema_split(graph)
+        if action == "instances":
+            data = generator.subgraph(graph, parts["instances"]) if parts else graph
+            return {"text": generator.serialize_turtle(data, lexical=True)}
+        if not parts:
+            return {"ontology": 0, "shapes": 0, "instances": len(graph)}
+        return {"ontology": len(parts["ontology"]), "shapes": parts["shape_count"],
+                "instances": len(parts["instances"])}
+    if action == "add":
+        source = body["source"]
+        graph = graph_store.project(generator, source, source["visible"])
+        if body.get("instances_only"):
+            parts = generator.schema_split(graph)
+            if parts:
+                graph = generator.subgraph(graph, parts["instances"])
+        merged = graph_store.add_graph(store, body["target"], graph, source["prefixes"])
+        # Adding a second ontology must not switch the project's editor header.
+        if body.get("ontology"):
+            merged["ontology"] = body["ontology"]
+        return {"store": merged, **graph_request({"action": "project", "store": merged})}
+    if action == "sync":
+        before, after = body["before"], body["after"]
+        changed = graph_store.diff(generator, store, _editor_graph(before), _editor_graph(after), body["write"])
+        return {"store": changed}
+    if action == "export":
+        fmt = body.get("format", "trig")
+        if fmt not in ("trig", "turtle"):
+            raise ValueError("Choose trig or turtle")
+        return {"text": graph_store.serialize(generator, store, ids, fmt)}
+    if action == "validate":
+        return graph_store.validate(generator, store, body.get("data_graphs", ids), body.get("shape_graphs", ids))
+    if action != "project":
+        raise ValueError("Unknown graph operation")
+    graph = graph_store.project(generator, store, ids, check_hidden=body.get("check_hidden", False))
+    # The row editor requires one header. A view can cover zero or several
+    # ontologies. Its temporary header never enters the stored dataset.
+    headers = sorted(graph.subjects(RDF.type, OWL.Ontology), key=str)
+    for node in headers:
+        graph.remove((node, RDF.type, OWL.Ontology))
+    named = [node for node in headers if isinstance(node, URIRef)]
+    if named and store.get("ontology"):
+        named.sort(key=lambda node: str(node) != store["ontology"])
+    header = named[0] if named else URIRef("https://example.invalid/graph-view")
+    graph.add((header, RDF.type, OWL.Ontology))
+    ttl = generator.serialize_turtle(graph, lexical=True)
+    view = import_mixed(ttl.encode(), "turtle")
+    view["index"] = inspect_instance_turtle(view["instances"].encode()) if view["instances"] else None
+    return view
+
+
+def _closure(asserted: Graph) -> tuple[Graph, list[str]]:
+    """The OWL 2 RL closure of a graph and the inconsistencies it reports."""
     expanded = Graph() + asserted
     # Keep RDFLib's normal conversions. owlrl's alternative temporarily changes
     # process-wide bindings that other requests may be using.
     DeductiveClosure(OWLRL_Semantics, improved_datatypes=False).expand(expanded)
     errors = sorted(str(o) for s, p, o in expanded.triples((None, ERRNS.error, None))
                     if (s, p, o) not in asserted)
-    if errors:
-        raise ValueError(errors[0])
+    return expanded, errors
+
+
+def _disjoint_pairs(graph: Graph) -> set[tuple[URIRef, URIRef]]:
+    pairs = {(a, b) for a, b in graph.subject_objects(OWL.disjointWith)}
+    for node in graph.subjects(RDF.type, OWL.AllDisjointClasses):
+        members = graph.value(node, OWL.members)
+        if members is not None:
+            items = list(Collection(graph, members))
+            pairs.update((a, b) for i, a in enumerate(items) for b in items[i + 1:])
+    return {pair for a, b in pairs for pair in ((a, b), (b, a)) if isinstance(a, URIRef) and isinstance(b, URIRef)}
+
+
+def infer_tbox(ontology: Graph, expanded: Graph) -> dict:
+    """New named class and property relations, and classes that cannot have instances."""
+    classes = {c for c in ontology.subjects(RDF.type, OWL.Class) if isinstance(c, URIRef)}
+    generic = {OWL.Thing, OWL.Nothing, RDFS.Resource}
+    supers = {c: {s for s in expanded.objects(c, RDFS.subClassOf) if isinstance(s, URIRef)} | {c} for c in classes}
+    equivalent = set()
+    subclasses = []
+    for c in sorted(classes):
+        for s in sorted(supers[c] - {c} - generic):
+            if c in supers.get(s, set()):
+                if (c, OWL.equivalentClass, s) not in ontology and (s, OWL.equivalentClass, c) not in ontology:
+                    equivalent.add(tuple(sorted((str(c), str(s)))))
+            elif (c, RDFS.subClassOf, s) not in ontology:
+                subclasses.append((str(c), str(s)))
+    properties = {p for kind in (OWL.ObjectProperty, OWL.DatatypeProperty)
+                  for p in ontology.subjects(RDF.type, kind) if isinstance(p, URIRef)}
+    subproperties = sorted((str(p), str(q)) for p in properties for q in expanded.objects(p, RDFS.subPropertyOf)
+                           if isinstance(q, URIRef) and q != p and q in properties
+                           and (p, RDFS.subPropertyOf, q) not in ontology
+                           and p not in set(expanded.objects(q, RDFS.subPropertyOf)))
+    disjoint = _disjoint_pairs(expanded)
+    unsatisfiable = []
+    for c in sorted(classes):
+        if OWL.Nothing in supers[c]:
+            unsatisfiable.append((str(c), str(OWL.Nothing), str(OWL.Nothing)))
+            continue
+        clash = sorted((a, b) for a in supers[c] for b in supers[c] if a < b and (a, b) in disjoint)
+        if clash:
+            unsatisfiable.append((str(c), str(clash[0][0]), str(clash[0][1])))
+    return {"subclasses": subclasses, "equivalent": sorted(equivalent),
+            "subproperties": subproperties, "unsatisfiable": unsatisfiable}
+
+
+def infer_individual_assertions(ontology: Graph, data: Graph, blank_ids: dict[BNode, str],
+                                expanded: Graph | None = None) -> dict:
+    """Return new named types and object property links for browsable instance nodes."""
+    asserted = ontology + data
+    if expanded is None:
+        expanded, errors = _closure(asserted)
+        if errors:
+            raise ValueError(errors[0])
 
     nodes = set(data.subjects())
     nodes.update(o for _, p, o in data if p != RDF.type and isinstance(o, (URIRef, BNode)))
@@ -195,20 +307,30 @@ def infer_individual_assertions(ontology: Graph, data: Graph, blank_ids: dict[BN
 
 
 def reason(project, turtle: bytes, *, source_ids: bool) -> dict:
-    """Expand the supplied project and Turtle snapshot without loading imports."""
+    """Expand the supplied project and Turtle snapshot without loading imports.
+
+    An empty snapshot reasons over the ontology alone. Inconsistencies are
+    returned as conflicts, without inferred statements.
+    """
     ontology = generator.build_from_rows(project)
-    data, _, blank_ids = parse_instance_turtle(turtle, source_ids=source_ids)
-    return infer_individual_assertions(ontology, data, blank_ids)
+    if turtle.strip():
+        data, _, blank_ids = parse_instance_turtle(turtle, source_ids=source_ids)
+    else:
+        data, blank_ids = Graph(), {}
+    expanded, errors = _closure(ontology + data)
+    tbox = infer_tbox(ontology, expanded)
+    if errors:
+        # owlrl names blank nodes by their internal IDs; show the editor's labels.
+        for node, label in blank_ids.items():
+            errors = [error.replace(str(node), label) for error in errors]
+        return {"types": {}, "links": [], "tbox": tbox, "conflicts": sorted(set(errors))}
+    return {**infer_individual_assertions(ontology, data, blank_ids, expanded), "tbox": tbox, "conflicts": []}
 
 
 MAX_LISTED = 500  # statements listed per part of an import preview; counts stay complete
 
 
-def import_mixed(data: bytes, fmt: str) -> dict:
-    """Split RDF into a project (ontology and shapes), instance data, a rule file and unassigned statements.
-
-    Turtle is read with the instance parser, so instance literals keep their lexical forms.
-    """
+def _read_import(data: bytes, fmt: str) -> tuple[Graph, dict[BNode, str]]:
     blank_ids: dict[BNode, str] = {}
     if fmt in ("turtle", "nt"):
         graph, prefixes, blank_ids = parse_instance_turtle(data, source_ids=True)
@@ -219,9 +341,24 @@ def import_mixed(data: bytes, fmt: str) -> dict:
         if fmt == "json-ld":
             generator.reject_remote_jsonld_contexts(text)
         try:
-            graph = Graph().parse(data=text, format=fmt)
+            graph = generator.parse_rdf_data(text, fmt)
         except Exception as exc:
             raise ValueError(f"Could not parse RDF as {fmt}: {exc}") from exc
+    return graph, blank_ids
+
+
+def drop_store(data: bytes, fmt: str) -> dict:
+    """Keep the original statements until the user chooses the destination."""
+    graph, _ = _read_import(data, fmt)
+    return graph_store.parse(generator, generator.serialize_turtle(graph, lexical=True))
+
+
+def import_mixed(data: bytes, fmt: str) -> dict:
+    """Split RDF into a project (ontology and shapes), instance data, a rule file and unassigned statements.
+
+    Turtle is read with the instance parser, so instance literals keep their lexical forms.
+    """
+    graph, blank_ids = _read_import(data, fmt)
     parts = generator.split_mixed_graph(graph)
     names = graph.namespace_manager
 
@@ -277,6 +414,28 @@ def combined_turtle(project, turtle: bytes) -> str:
     for triple in data:  # blank nodes of separate parses stay distinct
         graph.add(triple)
     return generator.serialize_turtle(graph, lexical=True)
+
+
+def combined_trig(request) -> str:
+    """The project's ontology, shapes and every dataset as named graphs of one TriG document (#69).
+
+    request is {"project": {...}, "datasets": [{"name": "a.ttl", "turtle": "..."}, ...]};
+    trig_export documents the graph names.
+    """
+    if not isinstance(request, dict) or not isinstance(request.get("datasets", []), list):
+        raise ValueError('TriG export needs an object with a "project" and a "datasets" list')
+    graph = build_project(request.get("project"))
+    datasets = []
+    for index, item in enumerate(request.get("datasets", []), 1):
+        if not isinstance(item, dict) or not isinstance(item.get("turtle"), str):
+            raise ValueError(f'datasets[{index}]: expected an object with a "turtle" string')
+        name = item.get("name") if isinstance(item.get("name"), str) else ""
+        try:
+            data, prefixes, labels = parse_instance_turtle(item["turtle"].encode("utf-8"))
+        except ValueError as error:
+            raise ValueError(f"datasets[{index}] ({name or 'unnamed'}): {error}") from error
+        datasets.append((name, data, prefixes, labels))
+    return trig_export.serialize_trig(graph, generator.split_shapes, datasets, generator._LexicalTurtleSerializer)
 
 
 # ---- Ontology bundles: several projects as one ZIP with an XML catalog ------
@@ -447,7 +606,7 @@ def validate_shacl(request) -> dict:
     if fmt == "json-ld":
         generator.reject_remote_jsonld_contexts(data)
     try:
-        data_graph = Graph().parse(data=data, format=fmt)
+        data_graph = generator.parse_rdf_data(data, fmt)
     except Exception as exc:
         raise ValueError(f"Could not parse the data as {fmt}: {exc}") from exc
     report = generator.validate_data(request["project"], data_graph, include_ontology, warnings)
@@ -608,7 +767,7 @@ class Handler(SimpleHTTPRequestHandler):
         endpoint = urlsplit(self.path)
         if endpoint.path not in ("/api/ttl", "/api/validate", "/api/import", "/api/imports", "/api/bundle",
                                  "/api/validate-shacl", "/api/validate-rules", "/api/instance-data", "/api/reason",
-                                 "/api/combined", "/api/backup", "/api/restore"):
+                                 "/api/combined", "/api/backup", "/api/restore", "/api/graphs", "/api/trig", "/api/export-trig"):
             self.send_error(404)
             return
         if self.headers.get("X-Semantic-Loom") != "1":
@@ -621,9 +780,9 @@ class Handler(SimpleHTTPRequestHandler):
         except ValueError:
             self._send_json(400, {"error": "Content-Length is required and must be valid"})
             return
-        if endpoint.path in ("/api/backup", "/api/restore"):
+        if endpoint.path in ("/api/backup", "/api/restore", "/api/graphs", "/api/export-trig"):
             if length > loom_backup.LIMIT:
-                self._send_json(413, {"error": "Backup exceeds 100 MiB"})
+                self._send_json(413, {"error": f"{'TriG export' if endpoint.path == '/api/export-trig' else 'Backup'} exceeds 100 MiB"})
                 return
         elif endpoint.path not in ("/api/reason", "/api/combined") and length > MAX_BODY:
             self._send_json(413, {"error": "Request body exceeds 10 MB"})
@@ -640,18 +799,42 @@ class Handler(SimpleHTTPRequestHandler):
             elif endpoint.path == "/api/restore":
                 self._send_json(200, loom_backup.restore(self.rfile.read(length), inspect_instance_turtle))
             elif endpoint.path == "/api/instance-data":
-                self._send_json(200, inspect_instance_turtle(self.rfile.read(length)))
+                data = self.rfile.read(length)
+                if self.headers.get("Content-Type", "").partition(";")[0].strip().lower() == "application/trig":
+                    union = generator.parse_trig(data).union()
+                    data = generator.serialize_turtle(union, lexical=True).encode("utf-8")
+                self._send_json(200, inspect_instance_turtle(data))
+            elif endpoint.path == "/api/graphs":
+                try:
+                    self._send_json(200, graph_request(json.loads(self.rfile.read(length))))
+                except (KeyError, TypeError, AttributeError, IndexError) as exc:
+                    raise ValueError(f"Invalid graph request: {exc}") from exc
+            elif endpoint.path == "/api/trig":
+                selects = parse_qs(endpoint.query, keep_blank_values=True).get("select")
+                if selects is not None and len(selects) != 1:
+                    raise ValueError("Give select once, e.g. select=0,1")
+                data = self.rfile.read(length)
+                result = trig_dataset(data, selects[0] if selects else None)
+                if selects and self.headers.get("X-Loom-Graphs") == "1":
+                    result["store"] = graph_store.parse(generator, data, [int(i) for i in selects[0].split(",")])
+                self._send_json(200, result)
             elif endpoint.path == "/api/reason":
                 Handler._do_reason(self, length)
             elif endpoint.path == "/api/combined":
                 Handler._do_combined(self, length)
+            elif endpoint.path == "/api/export-trig":
+                Handler._do_trig(self, length)
             elif endpoint.path == "/api/import":
                 names = parse_qs(endpoint.query).get("format", [])
                 if len(names) != 1 or not names[0]:
                     raise ValueError("The import endpoint requires a format query parameter")
                 requested = names[0].lower().lstrip(".")
                 fmt = generator.RDF_SUFFIXES.get(f".{requested}", requested)
-                self._send_json(200, import_mixed(self.rfile.read(length), fmt))
+                data = self.rfile.read(length)
+                if parse_qs(endpoint.query).get("mode") == ["drop"]:
+                    self._send_json(200, {"store": drop_store(data, fmt)})
+                else:
+                    self._send_json(200, import_mixed(data, fmt))
                 return
             elif endpoint.path == "/api/validate-shacl":
                 try:
@@ -815,7 +998,7 @@ class Handler(SimpleHTTPRequestHandler):
         # Split and limit each part before reading either part into memory.
         try:
             project_length = int(self.headers.get("X-Ontology-Project-Bytes", ""))
-            if not 0 < project_length < length:
+            if not 0 < project_length <= length:
                 raise ValueError
         except ValueError as exc:
             raise ValueError("X-Ontology-Project-Bytes must give the project length in bytes") from exc
@@ -848,6 +1031,16 @@ class Handler(SimpleHTTPRequestHandler):
         data = combined_turtle(*body).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/turtle; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _do_trig(self, length: int) -> None:
+        """One TriG file with the project's ontology, shapes and every dataset as named graphs."""
+        text = combined_trig(json.loads(self.rfile.read(length)))
+        data = text.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/trig; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)

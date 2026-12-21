@@ -1,5 +1,44 @@
 # Changelog
 
+## v0.5.0
+
+### TriG and named graphs
+
+- Preview the default and named graphs in TriG files. Choose graphs for
+  project import, instance editing, SHACL rules or validation.
+- Keep graph membership when opening TriG projects. Switch scope,
+  choose a write graph and inspect duplicate statement origins.
+- Navigate graph projects from a searchable graph row. The write graph is
+  marked ✎ on its chip; click a graph's name to write there. **Show only**
+  is in the chip's context menu. The ABox inspector shows where edits go,
+  and the write graph is locked while edits are unapplied.
+- Export the ontology, shapes and datasets as separate graphs in one
+  TriG file.
+- Read, validate and export graph selections through MCP. Review graph
+  changes and statement moves before applying them.
+- Read TriG as a union from the CLI and inline MCP proposals. Request
+  a TriG download through MCP with `export_project`.
+
+### Workspace
+
+- Drop RDF in any view to open a project, add to a target graph or import
+  only instances. New projects retain the selected TriG graph boundaries.
+- Each project tab shows its own unsaved dot and status, and **Run
+  reasoning** sits on the tab row in every view, with TBox-only or
+  TBox-plus-dataset scope for the active project. Each tab keeps its own
+  results and marks them outdated after edits.
+- One type scale (11 / 12 / 13 / 16 px), one spacing scale and fixed-height
+  bars across the editor. Bars collapse their labels to icons instead of
+  wrapping when the window narrows; field help shows as a tooltip.
+
+### Model clients
+
+- Start OWL 2 RL runs over MCP and retrieve their status, scope and findings
+  from the same project run shown in the browser.
+- Tool results stay small for models with short context windows: `read` and
+  `neighbors` cut literals over 400 characters and state their full length,
+  and search hits without `rdfs:label` show a short literal as their label.
+
 ## v0.4.1
 
 - Create an ABox dataset, add instances and define shapes in a single

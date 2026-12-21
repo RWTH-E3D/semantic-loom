@@ -311,6 +311,9 @@ def post_reason(base, ontology, turtle, *, source_ids=False):
     })
 
 
+NO_TBOX = {"subclasses": [], "equivalent": [], "subproperties": [], "unsatisfiable": []}
+
+
 def test_reasoning_reports_only_new_individual_assertions():
     ontology_project = project(
         classes=[{"id": "ex:Parent", "equivalentTo": ["ex:Guardian"]},
@@ -336,12 +339,42 @@ def test_reasoning_reports_only_new_individual_assertions():
 
     with running_server() as base:
         status, _, body = post_reason(base, ontology_project, turtle)
-        assert status == 200 and json.loads(body) == {"types": types, "links": [list(link) for link in links]}
+        assert status == 200 and json.loads(body) == {"types": types, "links": [list(link) for link in links],
+                                                      "tbox": NO_TBOX, "conflicts": []}
         status, _, body = post_reason(base, ontology_project, b"not Turtle")
         assert status == 400 and "Could not parse Turtle" in json.loads(body)["error"]
         ontology_project["classes"][0]["disjointWith"] = ["ex:Guardian"]
         status, _, body = post_reason(base, ontology_project, turtle)
-        assert status == 400 and "disjoint" in json.loads(body)["error"].lower()
+        result = json.loads(body)
+        assert status == 200 and result["types"] == {} and result["links"] == []
+        assert result["conflicts"] and all("disjoint" in c.lower() for c in result["conflicts"])
+        assert any("_:carer" in c for c in result["conflicts"]), "blank nodes keep their editor labels"
+
+
+def test_reasoning_without_instance_data_summarizes_the_tbox():
+    ontology = project(
+        classes=[{"id": "ex:Site"}, {"id": "ex:Building", "parent": "ex:Site"},
+                 {"id": "ex:Library", "parent": "ex:Building"},
+                 {"id": "ex:Meter", "disjointWith": ["ex:Site"]},
+                 {"id": "ex:SmartLibrary", "parent": "ex:Library;ex:Meter"},
+                 {"id": "ex:A", "parent": "ex:B"}, {"id": "ex:B", "parent": "ex:A"}],
+        object_properties=[{"id": "ex:p", "parent": "ex:q"}, {"id": "ex:q", "parent": "ex:r"}, {"id": "ex:r"}],
+        data_properties=[],
+    )
+    with running_server() as base:
+        if base is None:
+            pytest.skip("localhost sockets unavailable in this sandbox")
+        status, _, body = post_reason(base, ontology, b"")
+    assert status == 200
+    result = json.loads(body)
+    assert result["types"] == {} and result["links"] == [] and result["conflicts"] == []
+    tbox = result["tbox"]
+    assert [EX + "Library", EX + "Site"] in tbox["subclasses"]
+    assert [EX + "SmartLibrary", EX + "Site"] in tbox["subclasses"]
+    assert [EX + "Library", EX + "Building"] not in tbox["subclasses"], "asserted relations are not repeated"
+    assert tbox["equivalent"] == [[EX + "A", EX + "B"]]
+    assert tbox["subproperties"] == [[EX + "p", EX + "r"]]
+    assert tbox["unsatisfiable"] == [[EX + "SmartLibrary", EX + "Meter", EX + "Site"]]
 
 
 def test_reasoning_family_chain_and_inverse():
@@ -356,6 +389,7 @@ def test_reasoning_family_chain_and_inverse():
         "types": {ex + "Elena": [ex + "Parent"], ex + "Maya": [ex + "Parent"]},
         "links": [[ex + "Elena", ex + "hasGrandchild", ex + "Leo"],
                   [ex + "Leo", ex + "hasGrandparent", ex + "Elena"]],
+        "tbox": NO_TBOX, "conflicts": [],
     }
 
 
@@ -379,7 +413,8 @@ def test_reasoning_raw_transport_and_blank_node_ids(monkeypatch):
                      if [str(RDF.type), EX + "Guardian"] in s["statements"])
         for _ in range(2):
             status, _, body = post_reason(base, ontology, turtle, source_ids=True)
-            assert status == 200 and json.loads(body) == {"types": {carer: [EX + "Parent"]}, "links": []}
+            assert status == 200 and json.loads(body) == {"types": {carer: [EX + "Parent"]}, "links": [],
+                                                          "tbox": NO_TBOX, "conflicts": []}
         status, _, body = post_reason(base, ontology, turtle.ljust(2 * limit + 1), source_ids=True)
         assert status == 413 and "Reasoning Turtle" in json.loads(body)["error"]
         status, _, body = post_reason(base, {**ontology, "padding": "x" * limit}, turtle)
@@ -651,3 +686,21 @@ def test_warning_header_escapes_non_ascii():
     assert status == 200
     assert headers["X-Ontology-Warnings"].isascii()
     assert "über" in json.loads(headers["X-Ontology-Warnings"])[0]
+
+
+def test_drop_preview_and_instance_only_merge_with_no_ontology_header():
+    source = server_module.drop_store(b"""
+        @prefix owl: <http://www.w3.org/2002/07/owl#> .
+        @prefix sh: <http://www.w3.org/ns/shacl#> .
+        <urn:Room> a owl:Class .
+        <urn:Rules> a sh:NodeShape ; sh:targetClass <urn:Room> .
+        <urn:room-1> a <urn:Room> .
+    """, "turtle")
+    request = server_module.graph_request
+    assert request({"action": "preview", "store": source}) == {"ontology": 1, "shapes": 2, "instances": 1}
+    target = server_module.graph_store.parse(gen, "<urn:rooms> {}")
+    result = request({"action": "add", "source": source, "target": "g1", "store": target, "instances_only": True})
+    assert result["store"]["graphs"][1]["triples"] == [["urn:room-1", str(RDF.type), "urn:Room"]]
+    assert result["index"]["triples"] == 1
+    assert result["counts"]["shapes"] == 0
+    assert not target["graphs"][1]["triples"]

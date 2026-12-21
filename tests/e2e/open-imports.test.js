@@ -7,7 +7,7 @@ const vm = require("node:vm");
 const window = {};
 const source = fs.readFileSync(path.join(__dirname, "../../gui/open-imports.js"), "utf8");
 vm.runInNewContext(source, { window }, { filename: "open-imports.js" });
-assert.deepEqual(Object.keys(window), ["OpenImports"]);
+assert.deepEqual(Object.keys(window), ["OpenImports", "TrigImport"]);
 assert.deepEqual(Object.keys(window.OpenImports), ["answersTo", "termsOfProject", "resolveOpenImports"]);
 const { answersTo, termsOfProject, resolveOpenImports } = window.OpenImports;
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -130,5 +130,40 @@ const root = doc("root", "https://root.org/", ["https://n1.org/"]);
 const limited = plain(resolveOpenImports(root, [root, ...chain], options));
 assert.deepEqual(limited.entries.map((e) => e.iri), chain.slice(0, 5).map((d) => d.project.metadata.ontoIRI));
 assert.deepEqual(limited.extraImports, chain.slice(0, 5).flatMap((d) => d.project.metadata.importsOnto));
+
+// ---- TriG graph selection (#68)
+const { isTrig, turtleName, parseGraphs, graphLabel, selectQuery, parseTurtle } = window.TrigImport;
+assert.deepEqual(Object.keys(window.TrigImport), ["isTrig", "turtleName", "parseGraphs", "graphLabel", "selectQuery", "parseTurtle"]);
+assert.equal(isTrig("data.trig"), true);
+assert.equal(isTrig("DATA.TriG"), true);
+assert.equal(isTrig("data.ttl"), false);
+assert.equal(isTrig("trig.ttl"), false);
+assert.equal(isTrig(undefined), false);
+assert.equal(turtleName("people.trig"), "people.ttl");
+assert.equal(turtleName("a.b.TRIG"), "a.b.ttl");
+
+const graphs = plain(parseGraphs({ graphs: [
+  { name: "", ontology: 3, shapes: 0, instances: 2, total: 5 },
+  { name: "https://e.org/g/people", ontology: 0, shapes: 1, instances: 7, total: 8 },
+  { name: null, ontology: "x", shapes: -2, instances: 1.7, total: 4 },
+] }));
+assert.deepEqual(graphs, [
+  { index: 0, name: "", ontology: 3, shapes: 0, instances: 2, total: 5 },
+  { index: 1, name: "https://e.org/g/people", ontology: 0, shapes: 1, instances: 7, total: 8 },
+  { index: 2, name: "", ontology: 0, shapes: 0, instances: 1, total: 4 },
+]);
+assert.deepEqual(graphs.map(graphLabel), ["Default graph", "https://e.org/g/people", "Graph 3"]);
+assert.throws(() => parseGraphs({}), /did not list the graphs/);
+assert.throws(() => parseGraphs(null), /did not list the graphs/);
+assert.throws(() => parseGraphs({ graphs: [] }), /no graphs/);
+
+assert.equal(selectQuery([0, 1]), "select=0,1");
+assert.equal(selectQuery([2, 0, 2]), "select=0,2");
+assert.throws(() => selectQuery([]), /at least one graph/);
+assert.throws(() => selectQuery([-1, 1.5]), /at least one graph/);
+
+assert.equal(parseTurtle({ turtle: "@prefix ex: <https://e.org/> ." }), "@prefix ex: <https://e.org/> .");
+assert.equal(parseTurtle({ turtle: "" }), "");
+assert.throws(() => parseTurtle({ graphs: [] }), /did not return Turtle/);
 
 console.log("open-imports.test.js: all assertions passed");
