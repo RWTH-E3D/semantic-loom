@@ -1,7 +1,7 @@
 "use strict";
 // Issue #78: the workspace shell. Brand and file actions in the header, project
 // tabs below with a status dot on every tab, the TBox/ABox/Shapes switch at the
-// top of the left column in every view, ontology settings and the save status
+// top of the icon rail in every view (#83), ontology settings and the save status
 // in the status bar; the canvas controls (Ask, hops) stay where they were.
 // Run through tests/test_e2e.py. Env: BASE_URL, OUT_DIR (optional screenshots).
 const { chromium } = require("playwright");
@@ -81,34 +81,29 @@ async function shot(page, name) {
     assert.ok(Math.abs(bar.y - (header.y + header.height)) <= 1, "tabs row follows the header");
     assert.equal(await page.locator(".workspace-bar > #tabs").count(), 1);
 
-    // 3. The view switch: top of the left column, uncovered and in one place in every view.
+    // 3. The view switch: top of the icon rail, uncovered and in one place in every view.
     const spots = {}, geo = {};
     for (const [name, id, pane] of [["TBox", "view-canvas", "#ontology-terms"], ["ABox", "view-instances", ".instance-side"], ["Shapes", "view-shapes", "#ontology-terms"]]) {
       await page.locator(`#${id}`).click();
       assert.equal(await page.locator(`#${id}`).getAttribute("aria-pressed"), "true", `${name} pressed`);
-      const sw = await box(page, "#view-switch");
-      const side = await box(page, pane);
-      assert.ok(sw.x >= side.x && sw.x + sw.width <= side.x + side.width, `${name}: switch inside the left column`);
-      assert.ok(sw.y - bar.y - bar.height < 20, `${name}: switch at the top of the column`);
+      const sw = await box(page, "#view-switch"), rail = await box(page, "#rail"), side = await box(page, pane);
+      assert.ok(rail.x === 0 && sw.x + sw.width <= rail.width && Math.abs(side.x - rail.width) <= 1, `${name}: switch in the rail, the list right of it`);
+      assert.ok(sw.y - bar.y - bar.height < 20, `${name}: switch at the top of the rail`);
       for (const b of ["#view-canvas", "#view-instances", "#view-shapes"]) assert.ok(await onTop(page, b), `${name}: ${b} is not covered`);
       assert.equal(await page.locator("#crumb-view").textContent(), name, `${name} named in the status bar`);
       spots[name] = sw;
-      // The segments and their badges are laid out the same in every view (#82): equal columns inside 216 px, no icons, badges inside.
       geo[name] = await page.evaluate(() => [...document.querySelectorAll("#view-switch button")].map((b) => {
-        const r = b.getBoundingClientRect(), c = b.querySelector(".view-count"), cr = c && c.textContent ? c.getBoundingClientRect() : null;
-        return { x: r.x, w: r.width, h: r.height, svg: b.querySelectorAll("svg").length, scroll: b.scrollWidth <= b.clientWidth, badge: cr ? [cr.height, cr.left >= r.left && cr.right <= r.right] : null };
+        return { w: b.getBoundingClientRect().width, scroll: b.scrollWidth <= b.clientWidth };
       }));
     }
-    assert.deepEqual(geo.ABox.map(({ x, w, h, svg }) => [x, w, h, svg]), geo.TBox.map(({ x, w, h, svg }) => [x, w, h, svg]), "segments identical in ABox");
-    assert.deepEqual(geo.Shapes.map(({ x, w, h, svg }) => [x, w, h, svg]), geo.TBox.map(({ x, w, h, svg }) => [x, w, h, svg]), "segments identical in Shapes");
-    assert.ok(geo.TBox.every((b) => b.w === geo.TBox[0].w && b.scroll), "equal segments, labels not clipped");
-    assert.ok(geo.TBox[2].x + geo.TBox[2].w - geo.TBox[0].x <= 216, "within the 216 px content width");
-    for (const b of Object.values(geo).flat().filter((b) => b.badge)) assert.deepEqual(b.badge, [14, true], "badges 14 px high, inside their segment");
+    for (const b of Object.values(geo).flat()) {
+      assert.ok(b.w === geo.TBox[0].w && b.scroll, "equal buttons, labels not clipped");
+    }
     assert.deepEqual(spots.ABox, spots.TBox, "same place in ABox");
     assert.deepEqual(spots.Shapes, spots.TBox, "same place in Shapes");
-    assert.ok(await onTop(page, "#search"), "the terms search starts below the switch");
+    assert.ok(await onTop(page, "#search"), "the terms search is not covered");
 
-    // 4. ABox: its list starts below the switch; hops, reasoning and Ask stay.
+    // 4. ABox: its list starts right of the rail; hops, reasoning and Ask stay.
     await page.locator("#view-instances").click();
     await page.evaluate(([name, text]) => {
       const dt = new DataTransfer();
@@ -117,10 +112,10 @@ async function shot(page, name) {
     }, [path.basename(ABOX), fs.readFileSync(ABOX, "utf8")]);
     await page.click("#drop-import button[type=submit]");
     await page.locator('[data-dataset="abox-roundtrip.ttl"]').waitFor();
-    const sw = await box(page, "#view-switch");
+    const rail = await box(page, "#rail");
     for (const sel of ["#add-dataset-btn", '[data-dataset="abox-roundtrip.ttl"]', "#instance-search"]) {
       const b = await box(page, sel);
-      assert.ok(b.y >= sw.y + sw.height, `${sel} below the switch`);
+      assert.ok(b.x >= rail.x + rail.width, `${sel} right of the rail`);
       assert.ok(await onTop(page, sel), `${sel} not covered`);
     }
     // Reasoning runs from the project's entry in the workspace bar (#72).
@@ -224,7 +219,7 @@ async function shot(page, name) {
     }
 
     assert.deepEqual(errors, []);
-    console.log("PASS layout: header, tabs with status dots, view switch in the left column, status bar");
+    console.log("PASS layout: header, tabs with status dots, view switch in the icon rail, status bar");
   } finally {
     await browser.close();
   }

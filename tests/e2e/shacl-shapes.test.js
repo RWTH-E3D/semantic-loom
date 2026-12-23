@@ -44,7 +44,8 @@ ex:room-20 a ex:Room ; ex:identifier "RM-20" ; ex:hasWindow ex:door-3 .
     assert.deepEqual(await lintErrors(), []);
 
     // The Shapes view lists the node shape with its three constraints.
-    assert.equal(await page.locator("#shapes-count").innerText(), "4");
+    assert.match(await page.locator("#view-shapes").getAttribute("title"), / · 4 shapes$/);
+    assert.equal(await page.locator("#shapes-failing").isVisible(), false);
     await page.click("#view-shapes");
     assert.equal(await page.evaluate(() => window.__semanticLoom.view()), "shapes");
     assert.equal(await page.locator(".shape-card").count(), 1);
@@ -229,7 +230,7 @@ ex:room-20 a ex:Room ; ex:identifier "RM-20" ; ex:hasWindow ex:door-3 .
     assert.deepEqual(report.counts, { Violation: 3, Warning: 1, Info: 0 });
     assert.match(await page.locator(".report-head").innerText(), /Does not conform[\s\S]*3 violations · 1 warning · 0 info/);
     assert.equal(await page.locator(".report tbody tr").count(), 4);
-    assert.equal(await page.locator("#shapes-count").getAttribute("class"), "view-count bad");
+    assert.ok(await page.locator("#shapes-failing").isVisible(), "the Shapes button marks the failed validation");
 
     // A result row selects the constraint it came from; the inspector shows the result.
     await page.locator(".report tbody tr", { hasText: "ex:area" }).click();

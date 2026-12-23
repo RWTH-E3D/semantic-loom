@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.5.1
+
+### Workspace
+
+- An icon rail at the left edge replaces the view switch above the term list.
+  It holds TBox, ABox and Shapes and the levels of the current view. Each
+  icon shows only its level (classes, object properties, instances, …), and
+  the list stays open while you select. **All** lists every level.
+- The side panel and the inspector open and close with an arrow at their
+  edge, and the browser remembers it. **New instance** opens the inspector
+  for its form.
+- A search that finds nothing in one level offers the matches in the others.
+- Selecting a datatype highlights the data properties that use it.
+- In windows up to 900 px wide the term list opens over the view. It was
+  missing there before.
+
 ## v0.5.0
 
 ### TriG and named graphs

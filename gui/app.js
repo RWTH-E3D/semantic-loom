@@ -225,6 +225,7 @@ function glyph(d, size = 16) {
   return box.firstChild;
 }
 const GLYPH_PLUS = "M12 5v14M5 12h14", GLYPH_CLOSE = "M6 6l12 12M18 6L6 18";
+const GLYPH_LIST = "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01";
 function svg(tag, attrs) {
   const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
   for (const [k, v] of Object.entries(attrs || {})) if (v != null) el.setAttribute(k, v);
@@ -2100,6 +2101,7 @@ function render(opts = {}) {
   if (opts.keepInspector) syncVersionIriPreview();
   else renderInspector();
   renderInstancesView();
+  renderRail();
   renderProposal();
   if (proposal) queueMicrotask(proposalTouched);
   if (datasets.length || aboxTimer) scheduleAboxSave();
@@ -2293,6 +2295,7 @@ function selectionKey() {
     return needsHub(p) ? hubKey(p, sel.index) : p.domain.find((d) => nodeIndex[d]) || null;
   }
   if (sel.kind === "dp") return P.data_properties[sel.index].domain.find((d) => nodeIndex[d]) || null;
+  if (sel.kind === "datatype") return P.data_properties.filter((dp) => usesDatatype(dp, sel.index)).flatMap((dp) => dp.domain).find((d) => nodeIndex[d]) || null;
   return null;
 }
 
@@ -2345,12 +2348,14 @@ function hubContent(n) {
   return [h("span", { class: "hub-name", text: localName(p.id) || "(no id)" }), badges, mode(p.domain, p.domain_mode, "dom"), mode(p.range, p.range_mode, "rng")];
 }
 
+const usesDatatype = (dp, index) => Boolean(P.datatypes[index]?.id) && unionParts(dp.range_datatype).some((d) => sameRef(d, P.datatypes[index].id));
+
 /** Node rows for the data properties whose domain includes the class `id`. */
 function dataPropertyRows(id) {
   const rows = [];
   P.data_properties.forEach((dp, index) => {
     if (!dp.domain.some((d) => sameRef(d, id))) return;
-    const on = sel && sel.kind === "dp" && sel.index === index;
+    const on = sel && (sel.kind === "dp" ? sel.index === index : sel.kind === "datatype" && usesDatatype(dp, sel.index));
     rows.push(h("div", { class: `node-row${on ? " selected" : ""}`, "data-select": `dp:${index}`, title: dp.id },
       h("span", { class: "ln", text: localName(dp.id) + (dp.characteristics.length ? " ·F" : "") }),
       h("span", { class: "rt", text: unionLabel(dp.range_datatype) })));
@@ -2477,6 +2482,132 @@ function renderEdges(edges) {
   }
 }
 
+// ---- icon rail and side panels: the rail is always there; the side panel shows one level
+// (or all of them) and stays open until it is closed; the inspector opens and closes by hand.
+
+const PANELS_KEY = "semantic-loom:panels";
+const ALL_LEVELS = "*";
+const LEVELS = {
+  classes: ["C", "Classes"], object_properties: ["OP", "Object properties"], data_properties: ["DP", "Data properties"],
+  annotation_properties: ["AP", "Annotation props"], datatypes: ["DT", "Datatypes"],
+  node_shapes: ["NS", "Node shapes"], property_shapes: ["SS", "Shared shapes"],
+  datasets: ["DS", "Datasets"], instances: ["I", "Instances"],
+};
+const narrowWindow = window.matchMedia("(max-width: 900px)");
+const panels = { side: true, inspector: true, level: { canvas: ALL_LEVELS, shapes: ALL_LEVELS, instances: ALL_LEVELS } };
+let narrowSide = false;   // a narrow window has no room for the list: it opens over the view, on request
+try {
+  const kept = JSON.parse(localStorage.getItem(PANELS_KEY) || "null") || {};
+  for (const k of ["side", "inspector"]) if (typeof kept[k] === "boolean") panels[k] = kept[k];
+  for (const v of Object.keys(panels.level)) if (kept.level?.[v] === ALL_LEVELS || Object.hasOwn(LEVELS, kept.level?.[v] || "")) panels.level[v] = kept.level[v];
+} catch { /* unreadable or storage unavailable: the defaults */ }
+
+const sideOpen = () => (narrowWindow.matches ? narrowSide : panels.side);
+let termLevels = [];   // [{key, count, bad, hits}] as renderSidebar listed them; hits: the terms the search left
+const savePanels = () => { try { localStorage.setItem(PANELS_KEY, JSON.stringify(panels)); } catch { /* storage unavailable: kept until the page closes */ } };
+
+/** The levels of the current view. A project with named graphs has one merged dataset, so that level says nothing there. */
+function viewLevels() {
+  if (mainView !== "instances") return termLevels;
+  const ds = currentDataset(), marks = ds && datasetMarks(ds);
+  const levels = [{ key: "instances", count: ds ? ds.order.length : 0, bad: Boolean(marks && marks.size) }];
+  if (!((P.rdf?.store?.graphs || []).length > 1)) levels.unshift({ key: "datasets", count: datasets.length, bad: false });
+  return levels;
+}
+
+/** The level the side panel shows: the kept one, or all when the view no longer has it. */
+function shownLevel() {
+  const level = panels.level[mainView];
+  return viewLevels().some((l) => l.key === level) ? level : ALL_LEVELS;
+}
+
+/** At most five characters, so that it fits below its mark: 9999, 12K, 3.4M. The icon's name has the exact number. */
+const shortCount = (n) => (n < 10000 ? String(n) : new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: n < 1e6 ? 0 : 1 }).format(n));
+
+function renderRail() {
+  const open = sideOpen(), level = shownLevel();
+  const box = $("rail-levels");
+  const focused = box.contains(document.activeElement) ? document.activeElement.dataset.level : null;
+  const button = (key, tip, ...content) => h("button", { type: "button", "data-level": key, "aria-label": tip,
+    "aria-pressed": String(open && level === key), onclick: (ev) => { if (!ev.target.closest(".level-tip")) pickLevel(key); } },
+  ...content, h("span", { class: "level-tip", "aria-hidden": "true", text: tip }));
+  box.replaceChildren(button(ALL_LEVELS, "All levels", glyph(GLYPH_LIST), h("span", { class: "level-count", text: "All" })),
+    ...viewLevels().map(({ key, count, bad }) => button(key, `${LEVELS[key][1]} · ${count}${bad ? " · with problems" : ""}`,
+      h("span", { class: "level-mark", "data-mark": LEVELS[key][0], text: LEVELS[key][0] }), h("span", { class: "level-count", text: shortCount(count) }),
+      bad ? h("span", { class: "level-dot" }) : null)));
+  if (focused) box.querySelector(`[data-level="${focused}"]`)?.focus();
+  renderNoMatch(level);
+  for (const el of [...$("term-lists").children, ...document.querySelector(".instance-side").children]) {
+    el.classList.toggle("off-level", level !== ALL_LEVELS && el.dataset.level !== level);
+  }
+  $("search").placeholder = level === ALL_LEVELS || mainView === "instances" ? "Search terms" : `Search ${LEVELS[level][1].toLowerCase()}`;
+  const body = $("rail").parentElement;
+  body.classList.toggle("side-closed", !open);
+  body.classList.toggle("inspector-closed", !panels.inspector);
+  for (const [id, on, name, d] of [["side-toggle", open, "side panel", open ? "M15 6l-6 6 6 6" : "M9 6l6 6-6 6"],
+    ["inspector-toggle", panels.inspector, "inspector", panels.inspector ? "M9 6l6 6-6 6" : "M15 6l-6 6 6 6"]]) {
+    const b = $(id);
+    b.setAttribute("aria-expanded", String(on));
+    b.title = `${on ? "Hide" : "Show"} the ${name}`;
+    b.setAttribute("aria-label", b.title);
+    b.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+  }
+}
+
+/** Says that the search found nothing in the shown level, and where it did. */
+function renderNoMatch(level) {
+  $("term-lists").querySelector(".no-match")?.remove();
+  const q = $("search").value.trim();
+  if (!q || mainView === "instances") return;
+  const total = termLevels.reduce((n, l) => n + l.hits, 0);
+  if (level === ALL_LEVELS ? total : termLevels.find((l) => l.key === level).hits) return;
+  const where = level === ALL_LEVELS ? "" : ` in ${LEVELS[level][1].toLowerCase()}`;
+  $("term-lists").append(h("div", { class: "no-match", role: "status", "data-level": level },
+    h("span", { text: `No match for “${q}”${where}.` }),
+    total ? h("button", { type: "button", class: "link-btn wrap", text: `Show ${plural(total, "term")} in other levels`,
+      onclick: () => { changePanels(() => { panels.level[mainView] = ALL_LEVELS; }); $("search").focus(); } }) : null));
+}
+
+const KIND_LEVEL = { class: "classes", op: "object_properties", dp: "data_properties", ap: "annotation_properties", datatype: "datatypes", ns: "node_shapes", ps: "property_shapes" };
+/** A new term must be in the list: show its level when another one is shown, without a search that hides it. */
+function showNewTerm(kind) {
+  const view = kind === "ns" || kind === "ps" ? "shapes" : mainView === "instances" ? "canvas" : mainView;
+  if (panels.level[view] !== ALL_LEVELS) { panels.level[view] = KIND_LEVEL[kind]; savePanels(); }
+  $("search").value = "";
+}
+
+function showInspector() { if (!panels.inspector) changePanels(() => { panels.inspector = true; }); }
+
+/** Open or close a panel. The drawing keeps its place on the screen; it is fitted again only when that would cover a part that was in view. */
+function changePanels(change) {
+  const host = () => (mainView === "instances" ? $("instance-canvas") : canvas);
+  const inView = () => {
+    const c = host().getBoundingClientRect();
+    return [...host().querySelectorAll(".node, .inode")].every((n) => { const r = n.getBoundingClientRect(); return r.left >= c.left && r.right <= c.right; });
+  };
+  const left = host().getBoundingClientRect().left, whole = mainView !== "shapes" && inView();
+  change();
+  savePanels();
+  renderRail();
+  const dx = host().getBoundingClientRect().left - left;
+  // Both canvases moved, also the one behind the current view.
+  P.layout.viewport.x -= dx;
+  applyViewport();
+  for (const ds of datasets) if (ds.view.viewport) ds.view.viewport.x -= dx;
+  if (mainView === "instances" && currentDataset()?.view.viewport) applyInstanceViewport(currentDataset());
+  if (whole && !inView()) mainView === "instances" ? $("instance-center").click() : fit();
+  placePanel();
+}
+
+function setSide(open) { if (narrowWindow.matches) narrowSide = open; else panels.side = open; }
+
+/** A level icon shows that level; clicking the shown one closes the panel. */
+function pickLevel(key) {
+  const close = sideOpen() && shownLevel() === key;
+  changePanels(() => { panels.level[mainView] = key; setSide(!close); });
+  $("rail-levels").classList.add("no-tips");   // the name has done its job; it would cover the list or its arrow
+}
+
 let dragTerm = null;   // sidebar drag: {sheet, index, shownParent}
 
 function renderSidebar(nodes) {
@@ -2486,7 +2617,7 @@ function renderSidebar(nodes) {
   const bad = problemKeys();
   const wrap = $("term-lists");
   wrap.replaceChildren();
-  const section = (sheet, title, count, addLabel, onAdd) => h("div", { class: "list-head", "data-drop-root": sheet, title: "Drop here to make it a top-level term" },
+  const section = (sheet, title, count, addLabel, onAdd) => h("div", { class: "list-head", "data-level": sheet, "data-count": String(count), "data-drop-root": sheet, title: "Drop here to make it a top-level term" },
     h("span", { class: "section-title", text: `${title} · ${count}` }),
     h("button", { type: "button", class: "add-btn", "aria-label": addLabel, title: addLabel, onclick: onAdd }, glyph(GLYPH_PLUS)));
   const item = (text, selected, onClick, opts = {}) => h("button", {
@@ -2533,16 +2664,16 @@ function renderSidebar(nodes) {
   const shapeMatch = (t) => !q || [t.id, t.path, ...Object.entries(t).filter(([k]) => SHAPE_TEXT_RE.test(k)).map(([, v]) => v)]
     .some((v) => v && String(v).toLowerCase().includes(q));
   const shapeLists = () => {
-    const head = (title, count, label, onAdd) => h("div", { class: "list-head" }, h("span", { class: "section-title", text: `${title} · ${count}` }),
+    const head = (level, title, count, label, onAdd) => h("div", { class: "list-head", "data-level": level, "data-count": String(count) }, h("span", { class: "section-title", text: `${title} · ${count}` }),
       h("button", { type: "button", class: "add-btn", "aria-label": label, title: label, onclick: onAdd }, glyph(GLYPH_PLUS)));
     const nodes = P.node_shapes.map((n, i) => ({ n, i })).filter(({ n }) => !anonymousShape(n.id));
-    wrap.append(head("Node shapes", nodes.length, "Add node shape", () => addNodeShape()));
+    wrap.append(head("node_shapes", "Node shapes", nodes.length, "Add node shape", () => addNodeShape()));
     for (const { n, i } of nodes) {
       if (shapeMatch(n)) wrap.append(item(n.id || "(no id)", sel && sel.kind === "ns" && sel.index === i, () => select({ kind: "ns", index: i }, true),
         { bad: bad.has(`ns:${i}`), tag: String(shapeMembers(i).length), deprecated: /^true$/i.test(n.deactivated) }));
     }
     const shared = P.property_shapes.map((ps, i) => ({ ps, i })).filter(({ ps }) => !anonymousShape(ps.id) && (ps.id || ownerIndex(ps) < 0));
-    wrap.append(head("Shared shapes", shared.length, "Add shared property shape", () => addSharedShape()));
+    wrap.append(head("property_shapes", "Shared shapes", shared.length, "Add shared property shape", () => addSharedShape()));
     for (const { ps, i } of shared) {
       const uses = shapeUsers(i).length + (ownerIndex(ps) >= 0 ? 1 : 0);
       if (shapeMatch(ps)) wrap.append(item(ps.id || `${ps.path || "(no path)"}`, sel && sel.kind === "ps" && sel.index === i, () => select({ kind: "ps", index: i }, true),
@@ -2568,6 +2699,15 @@ function renderSidebar(nodes) {
       () => select({ kind: "datatype", index }, true), { bad: bad.has(`datatype:${index}`), deprecated: isDeprecated(t) }));
   });
   if (mainView !== "shapes") shapeLists();
+  termLevels = [];
+  let level = null;
+  for (const el of wrap.children) {
+    if (el.dataset.count) termLevels.push(level = { key: el.dataset.level, count: Number(el.dataset.count), bad: false, hits: 0 });
+    el.dataset.level = level.key;
+    if (el.classList.contains("term")) level.hits++;
+    if (el.classList.contains("has-problem")) level.bad = true;
+  }
+  renderRail();
 }
 
 /** Ids below `id` in its sheet's hierarchy (all parents count). */
@@ -3262,7 +3402,7 @@ function addDatatype() {
   mutate(() => {
     const id = uniqueId(`${prefix}:newDatatype`);
     P.datatypes.push(normRow({ id }, "datatypes"));
-    sel = { kind: "datatype", index: P.datatypes.length - 1 };
+    sel = { kind: "datatype", index: P.datatypes.length - 1 }; showNewTerm("datatype");
   });
   focusField("id", true);
 }
@@ -3273,7 +3413,7 @@ function addAnnotationProperty() {
   mutate(() => {
     const id = uniqueId(`${prefix}:newAnnotation`);
     P.annotation_properties.push(normRow({ id }, "annotation_properties"));
-    sel = { kind: "ap", index: P.annotation_properties.length - 1 };
+    sel = { kind: "ap", index: P.annotation_properties.length - 1 }; showNewTerm("ap");
   });
   focusField("id", true);
 }
@@ -3529,10 +3669,10 @@ function renderShapesView() {
   $("view-instances").setAttribute("aria-pressed", String(mainView === "instances"));
   $("crumb-view").textContent = { canvas: "TBox", shapes: "Shapes", instances: "ABox" }[mainView];
   const count = P.node_shapes.length + P.property_shapes.length;
-  const badge = $("shapes-count");
   const failing = shaclReport && !reportStale() && !shaclReport.conforms;
-  badge.textContent = count ? String(count) : "";
-  badge.className = `view-count${failing ? " bad" : ""}`;
+  // No number on the button: it has no room for a large one, and the levels below give the counts.
+  $("shapes-failing").hidden = !failing;
+  $("view-shapes").title = `SHACL shapes that check instance data · ${plural(count, "shape")}${failing ? " · the last validation does not conform" : ""}`;
   if (!on) return;
   const bad = problemKeys();
   const counts = resultsByShape();
@@ -4106,7 +4246,7 @@ function addNodeShape(targetClass) {
   mutate(() => {
     const id = uniqueShapeId(`${prefix}:${targetClass ? pascal(localName(targetClass)) : "New"}Shape`);
     P.node_shapes.push(normRow({ id, targetClass: targetClass ? [targetClass] : [] }, "node_shapes"));
-    sel = { kind: "ns", index: P.node_shapes.length - 1 };
+    sel = { kind: "ns", index: P.node_shapes.length - 1 }; showNewTerm("ns");
     mainView = "shapes";
   });
   focusField("id", true);
@@ -4126,7 +4266,7 @@ function addSharedShape() {
   if (!prefix) return;
   mutate(() => {
     P.property_shapes.push(normRow({ id: uniqueShapeId(`${prefix}:NewPropertyShape`) }, "property_shapes"));
-    sel = { kind: "ps", index: P.property_shapes.length - 1 };
+    sel = { kind: "ps", index: P.property_shapes.length - 1 }; showNewTerm("ps");
     mainView = "shapes";
   });
   focusField("id", true);
@@ -4643,7 +4783,11 @@ async function runValidation(file, include) {
 
 function select(s, reveal) {
   sel = s;
-  if (s && (s.kind === "ns" || s.kind === "ps")) mainView = "shapes";
+  if (s && (s.kind === "ns" || s.kind === "ps")) {
+    // From a shapes level of the TBox: the Shapes view goes on with the same list.
+    if (mainView === "canvas" && ["node_shapes", "property_shapes"].includes(panels.level.canvas)) { panels.level.shapes = panels.level.canvas; savePanels(); }
+    mainView = "shapes";
+  }
   closeMenu();
   render();
   if (reveal) revealSelection();
@@ -4678,7 +4822,7 @@ function addClass(at, opts = {}) {
     index = P.classes.length - 1;
     const p = freeSpotNear(at || viewCenterWorld());
     P.layout.nodes[id] = { x: p.x - NODE_W / 2, y: p.y - 30 };
-    sel = { kind: "class", index };
+    sel = { kind: "class", index }; showNewTerm("class");
   });
   if (!opts.noFocus) focusField("id", true);
   return index;
@@ -4690,7 +4834,7 @@ function addObjectProperty(domain, range) {
   mutate(() => {
     const id = uniqueId(`${prefix}:${range ? "has" + pascal(localName(range)) : "newProperty"}`);
     P.object_properties.push(normRow({ id, domain: domain ? [domain] : [], range: range ? [range] : [] }, "object_properties"));
-    sel = { kind: "op", index: P.object_properties.length - 1 };
+    sel = { kind: "op", index: P.object_properties.length - 1 }; showNewTerm("op");
   });
   focusField("id", true);
 }
@@ -4755,7 +4899,7 @@ function addDataProperty(domain) {
           p.domain.push(domain);
         }
       }
-      sel = { kind: "dp", index };
+      sel = { kind: "dp", index }; showNewTerm("dp");
     });
     focusField("id", false);
   } },
@@ -5946,12 +6090,18 @@ function newDataset() {
   mainView = "instances";
   return ds;
 }
+/** The form is the action itself, so it opens the inspector; the list turns to the instances when it shows only the datasets. */
+function showInstanceForm() {
+  if (panels.level.instances !== ALL_LEVELS) { panels.level.instances = "instances"; savePanels(); }
+  render();
+  showInspector();
+}
 /** Start a new instance in the active dataset, creating one when the project has none. */
 function startNewInstance(classIri = "") {
   const ds = currentDataset() || newDataset();
   mainView = "instances";
   ds.newInstance = { classText: classIri ? compactIri(classIri, ds) : "" };
-  render();
+  showInstanceForm();
 }
 
 // ---- alignment of a dataset with the project's TBox
@@ -6300,7 +6450,7 @@ function renderInstancesView() {
   const on = mainView === "instances";
   renderReasoningStatus();
   $("instance-view").hidden = !on;
-  $("instances-count").textContent = datasets.length ? String(datasets.length) : "";
+  $("view-instances").title = `ABox: instance data bound to this project · ${plural(datasets.length, "dataset")}`;
   $("ontology-shortcuts").textContent = on ? "Drag to pan · Ctrl + wheel to zoom · double-click a card to focus, empty space to add · drag a card's dot to link" : "Ctrl+Z undo · Del delete · Esc deselect";
   if (!on) return;
   renderDatasetList();
@@ -6950,7 +7100,7 @@ function exportInstanceTtl() {
 // Statement-level changes are logged but not written yet (#33, layer 2).
 
 const APP_NAME = "Semantic Loom";
-const APP_VERSION = "0.5.0";  // kept equal to pyproject.toml by tests
+const APP_VERSION = "0.5.1";  // kept equal to pyproject.toml by tests
 const nowIso = () => new Date().toISOString();
 
 function logAction(ds, type, label, ops) {
@@ -8167,7 +8317,7 @@ function instanceWorldPoint(ds, clientX, clientY) {
 function startInstanceAt(ds, at, link = null, classText = "") {
   ds.newInstance = { classText, at, link };
   ds.view.selected = null;
-  render();
+  showInstanceForm();
 }
 // Double-click empty canvas: a new instance there.
 $("instance-canvas").addEventListener("dblclick", (ev) => {
@@ -8773,7 +8923,21 @@ $("instance-file-input").onchange = (ev) => {
 $("instance-prev").onclick = () => pageInstanceSubjects(-1);
 $("instance-next").onclick = () => pageInstanceSubjects(1);
 // Ontology settings show in the TBox inspector, which the ABox view covers.
-$("ontology-btn").onclick = () => { if (mainView === "instances") mainView = "canvas"; select(null); };
+// Escape hides the name shown beside a level icon until the pointer or the focus moves to another one.
+{
+  const rail = $("rail-levels");
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape" || ![...rail.querySelectorAll(".level-tip")].some((t) => t.getClientRects().length)) return;
+    rail.classList.add("no-tips");
+    ev.stopPropagation();
+  }, true);
+  rail.addEventListener("pointerover", (ev) => { if (!ev.relatedTarget || ev.target.closest("button") !== ev.relatedTarget.closest?.("button")) rail.classList.remove("no-tips"); });
+  rail.addEventListener("focusin", (ev) => { if (ev.relatedTarget) rail.classList.remove("no-tips"); });
+}
+$("side-toggle").onclick = () => changePanels(() => setSide(!sideOpen()));
+$("inspector-toggle").onclick = () => changePanels(() => { panels.inspector = !panels.inspector; });
+narrowWindow.addEventListener("change", () => { narrowSide = false; renderRail(); });
+$("ontology-btn").onclick = () => { if (mainView === "instances") mainView = "canvas"; showInspector(); select(null); };
 $("view-canvas").onclick = () => setMainView("canvas");
 $("view-shapes").onclick = () => setMainView("shapes");
 $("file-input").onchange = (ev) => { const f = ev.target.files[0]; if (f) readFile(f, null); ev.target.value = ""; };
@@ -10803,9 +10967,12 @@ function fitLegend() {
   const legend = $("legend"), metrics = $("metrics");
   if (!legend || !metrics || legend.offsetParent === null) return;
   legend.classList.remove("compact");
-  legend.style.maxWidth = "";
+  legend.style.maxWidth = metrics.style.width = "";
   const limit = () => metrics.getBoundingClientRect().left - 8;
-  if (legend.getBoundingClientRect().right > limit()) legend.classList.add("compact");
+  // The closed metrics card gives up some of its summary before the legend loses its names.
+  const over = legend.getBoundingClientRect().right - limit(), room = metrics.offsetWidth - 150;
+  if (over > 0 && over <= room && !metrics.classList.contains("open")) metrics.style.width = `${Math.floor(metrics.offsetWidth - over)}px`;
+  if (legend.getBoundingClientRect().right > limit()) { metrics.style.width = ""; legend.classList.add("compact"); }
   if (legend.getBoundingClientRect().right > limit()) legend.style.maxWidth = `${Math.max(0, Math.floor(limit() - legend.getBoundingClientRect().left))}px`;
 }
 /** The hint under the empty TBox canvas yields to anything it would touch. */

@@ -68,13 +68,16 @@
 
   <div id="graph-panel" hidden></div>
   <div class="body">
-    <div id="view-dock" class="view-dock">
+    <nav id="rail" class="rail" aria-label="Views and levels">
       <div id="view-switch" class="view-switch" role="group" aria-label="View">
-        <button type="button" id="view-canvas" aria-pressed="true" title="TBox: classes and properties">TBox</button>
-        <button type="button" id="view-instances" aria-pressed="false" title="ABox: instance data bound to this project">ABox <span id="instances-count" class="view-count"></span></button>
-        <button type="button" id="view-shapes" aria-pressed="false" title="SHACL shapes that check instance data">Shapes <span id="shapes-count" class="view-count"></span></button>
+        <button type="button" id="view-canvas" aria-pressed="true" title="TBox: classes and properties"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/></svg><span>TBox</span></button>
+        <button type="button" id="view-instances" aria-pressed="false" title="ABox: instance data bound to this project"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="7" r="3"/><circle cx="18" cy="9" r="3"/><circle cx="10" cy="18" r="3"/><path d="M9 7.5l6 1M7 10l2 5M16 11.5l-4 4.5"/></svg><span>ABox</span></button>
+        <button type="button" id="view-shapes" aria-pressed="false" title="SHACL shapes that check instance data"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4v5c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V7z"/><path d="M9 12l2 2 4-4"/></svg><span>Shapes</span><span id="shapes-failing" class="level-dot" hidden></span></button>
       </div>
-    </div>
+      <div id="rail-levels" class="rail-levels" role="group" aria-label="Level shown in the side panel"></div>
+    </nav>
+    <button type="button" id="side-toggle" class="edge-toggle left"></button>
+    <button type="button" id="inspector-toggle" class="edge-toggle right"></button>
     <aside id="ontology-terms" class="sidebar" aria-label="Terms">
       <div class="sidebar-search">
         <label for="search" class="sr-only">Search terms</label>
@@ -127,16 +130,16 @@
     <aside id="inspector" class="inspector" aria-label="Inspector"></aside>
     <section id="instance-view" class="instance-view" aria-label="ABox" hidden>
       <aside class="instance-side" aria-label="Datasets and instances">
-        <div class="list-head"><span class="section-title">Datasets</span>
+        <div class="list-head" data-level="datasets"><span class="section-title">Datasets</span>
           <button type="button" class="add-btn" id="add-dataset-btn" aria-label="New dataset" title="New empty dataset for this project's classes (open a file with Open ▸ Open instance data)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
-        <div id="dataset-list" class="dataset-list"></div>
-        <label for="instance-search" class="sr-only">Search instances</label>
-        <input id="instance-search" type="search" placeholder="Search instances or IRIs" autocomplete="off">
-        <div class="list-head"><span class="section-title">Instances</span><span id="instance-count" class="muted small"></span>
+        <div id="dataset-list" data-level="datasets" class="dataset-list"></div>
+        <label for="instance-search" data-level="instances" class="sr-only">Search instances</label>
+        <input id="instance-search" data-level="instances" type="search" placeholder="Search instances or IRIs" autocomplete="off">
+        <div class="list-head" data-level="instances"><span class="section-title">Instances</span><span id="instance-count" class="muted small"></span>
           <button type="button" class="problems-toggle" id="instance-problems" aria-pressed="false" title="List only the instances with validation results" hidden></button>
           <button type="button" class="add-btn" id="new-instance-btn" aria-label="New instance" title="Create an instance in the active dataset"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
-        <div id="instance-subject-list" class="instance-list"></div>
-        <div id="instance-pages" class="instance-pages" hidden>
+        <div id="instance-subject-list" data-level="instances" class="instance-list"></div>
+        <div id="instance-pages" data-level="instances" class="instance-pages" hidden>
           <button type="button" class="btn small" id="instance-prev" aria-label="Previous instances">‹</button>
           <span id="instance-page" class="muted small"></span>
           <button type="button" class="btn small" id="instance-next" aria-label="Next instances">›</button>

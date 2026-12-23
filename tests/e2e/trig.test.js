@@ -374,7 +374,7 @@ fs.mkdirSync(OUT, { recursive: true });
     assert.deepEqual(await layout.evaluate(() => [window.__gpStore().visible, window.__gpStore().write]), [["g42"], "g42"]);
     await panel.locator('.gp-chip.target[data-id="g42"]').waitFor();
 
-    // #78: a long file name with fifty graphs: Ask, the depth options, zoom and the view switch counts do not overlap.
+    // #78: a long file name with fifty graphs: Ask, the depth options, zoom and the view switch do not overlap.
     const long = path.join(OUT, "building-mixed-long-name-to-test-the-header.trig");
     const extra = [];
     for (let i = 1; i <= 46; i++) extra.push(`<https://example.org/campus/buildings/${String(i).padStart(2, "0")}/heating-ventilation-air-conditioning-sensors> {\n  ex:room-${200 + i} a ex:Room ; rdfs:label "Room ${200 + i}" ; ex:near ex:room-101 .\n}\n`);
@@ -402,8 +402,8 @@ fs.mkdirSync(OUT, { recursive: true });
       out.stacked = !!q(host + " > .toolbar")?.classList.contains("stacked");
       out.chipCut = target.scrollWidth > target.clientWidth;
       out.switch = ["#view-canvas", "#view-instances", "#view-shapes"].map((s) => {
-        const b = q(s), c = b.querySelector(".view-count"), r = b.getBoundingClientRect(), cr = c?.getBoundingClientRect();
-        return { text: b.textContent.trim(), fits: b.scrollWidth <= b.clientWidth + 1, inside: !c?.textContent || (cr.left >= r.left - 0.5 && cr.right <= r.right + 0.5) };
+        const b = q(s);
+        return { text: b.textContent.trim(), fits: b.scrollWidth <= b.clientWidth + 1 };
       });
       return out;
     }, tbox);
@@ -422,7 +422,7 @@ fs.mkdirSync(OUT, { recursive: true });
         if (!s.box[k] && ["hops", "validate", "chip"].includes(k)) assert.ok(s.hit.more, `${k} sits behind ⋯: ${why}`);
         else if (k !== "more" || s.box.more) assert.ok(v, `${k} can be clicked: ${why}`);
       }
-      for (const b of s.switch) assert.ok(b.fits && b.inside, `view switch fits: ${why}`);
+      for (const b of s.switch) assert.ok(b.fits, `view switch fits: ${why}`);
       return s;
     };
     let s = await checkLayout("1440");
@@ -430,7 +430,7 @@ fs.mkdirSync(OUT, { recursive: true });
     assert.match(await wide.locator("#instance-target").getAttribute("title"), /building-mixed-long-name-to-test-the-header/);
     assert.ok(Math.abs(s.box.chip.t - s.box.hops.t) < 1 && Math.abs(s.box.ask.t + s.box.ask.b - s.box.zoom.t - s.box.zoom.b) < 2,
       "with room, the bar stays on one row and Ask level with the zoom bar: " + JSON.stringify(s));
-    assert.deepEqual(s.switch.map((b) => b.text), ["TBox", "ABox 1", "Shapes 2"]);
+    assert.deepEqual(s.switch.map((b) => b.text), ["TBox", "ABox", "Shapes"]);
     // Depth and Ask still work where they are.
     await wide.selectOption("#instance-hops", "2");
     assert.equal(await wide.locator("#instance-hops").inputValue(), "2");
@@ -438,10 +438,6 @@ fs.mkdirSync(OUT, { recursive: true });
     assert.equal(await wide.locator("#model-btn").getAttribute("aria-expanded"), "true");
     await wide.click("#model-btn");
     assert.equal(await wide.locator("#model-btn").getAttribute("aria-expanded"), "false");
-    // Large counts stay inside their buttons, with every label.
-    await wide.evaluate(() => { document.getElementById("instances-count").textContent = "1234"; document.getElementById("shapes-count").textContent = "9876"; dispatchEvent(new Event("resize")); });
-    s = await checkLayout("1440 large counts");
-    assert.deepEqual(s.switch.map((b) => b.text), ["TBox", "ABox 1234", "Shapes 9876"]);
     for (const w of [1100, 900, 768]) {
       await wide.setViewportSize({ width: w, height: 900 });
       await wide.waitForTimeout(150);

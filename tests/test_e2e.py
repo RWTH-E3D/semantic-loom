@@ -479,7 +479,7 @@ def test_abox_drop():
 
 @pytest.mark.skipif(bool(_SKIP), reason=_SKIP)
 def test_workspace_layout(tmp_path):
-    """Issue #78: header, project tabs with status dots, view switch in the left column, status bar."""
+    """Issue #78: header, project tabs with status dots, view switch in the icon rail, status bar."""
     assert not _LAUNCH_ERROR, _LAUNCH_ERROR
     server_module = _module("gui_server_workspace_layout", "gui-server.py")
     server = server_module.create_server(0, {})
@@ -488,6 +488,24 @@ def test_workspace_layout(tmp_path):
     try:
         env = {**os.environ, "BASE_URL": f"http://127.0.0.1:{server.server_port}/", "OUT_DIR": str(tmp_path / "layout")}
         run = subprocess.run([NODE, "workspace-layout.test.js"], cwd=E2E, env=env, capture_output=True, text=True, timeout=180)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+@pytest.mark.skipif(bool(_SKIP), reason=_SKIP)
+def test_side_panels(tmp_path):
+    """Issue #83: icon rail, one-level side panel and collapsible inspector."""
+    assert not _LAUNCH_ERROR, _LAUNCH_ERROR
+    server_module = _module("gui_server_workspace_layout", "gui-server.py")
+    server = server_module.create_server(0, {})
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        env = {**os.environ, "BASE_URL": f"http://127.0.0.1:{server.server_port}/", "OUT_DIR": str(tmp_path / "layout")}
+        run = subprocess.run([NODE, "side-panels.test.js"], cwd=E2E, env=env, capture_output=True, text=True, timeout=180)
     finally:
         server.shutdown()
         server.server_close()

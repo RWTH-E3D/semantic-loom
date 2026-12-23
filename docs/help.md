@@ -45,6 +45,16 @@ import, and mapped imports need the local server.
    annotation properties, and datatypes. Select an item to edit it. The
    legend can show or hide edge types; the zoom controls fit the graph to the
    canvas.
+   The icon rail at the left edge switches between TBox, ABox and Shapes and
+   lists the levels of the view (**C** classes, **OP** object properties, **DP**
+   data properties, **AP** annotation properties, **DT** datatypes, **NS** node
+   shapes, **SS** shared shapes; **DS** datasets and **I** instances in the
+   ABox). An icon shows only that level; it stays open while you select, and
+   the selection is highlighted on the canvas. Click the icon again or the
+   arrow at the panel's edge to close it. **All** lists every
+   level; a search that finds nothing in one level offers the others. The
+   inspector opens and closes with its own arrow; **New instance** and the
+   ontology name in the status bar also open it. The browser remembers both.
 4. Open **Problems** in the status bar to review invalid references and
    modeling warnings. Correct errors before exporting.
 5. Click **Save** (the disk icon, Ctrl+S) to keep your changes in this
@@ -83,7 +93,7 @@ default graph always exists and starts empty if unchecked.
 
 - Each graph is a chip in the graph row. Its eye shows or hides it; **All**
   shows every imported graph. TBox, ABox and Shapes use that selection.
-  Switch views with the buttons at the top left, below the tabs. With
+  Switch views with the buttons at the top of the icon rail. With
   many graphs the row shows as many as fit; search the rest behind **+N**.
 - The chip marked ✎ is the **write target**: new edits go to that graph.
   Click another graph's name to write there; a hidden graph is shown
@@ -368,7 +378,7 @@ SHACL shapes describe what instance data must look like, for example "every
 room has exactly one identifier such as RM-101". The ontology says what the
 terms mean; the shapes check a data file that uses them.
 
-1. Click **Shapes** in the view switch below the project tabs. The Shapes view
+1. Click **Shapes** at the top of the icon rail. The Shapes view
    replaces the canvas until you click **TBox**; the sidebar lists node shapes and shared property
    shapes first.
 2. Click **+ Node shape**, or **+ Node shape** in a class's inspector to start
