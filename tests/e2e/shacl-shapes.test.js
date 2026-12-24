@@ -44,7 +44,7 @@ ex:room-20 a ex:Room ; ex:identifier "RM-20" ; ex:hasWindow ex:door-3 .
     assert.deepEqual(await lintErrors(), []);
 
     // The Shapes view lists the node shape with its three constraints.
-    assert.match(await page.locator("#view-shapes").getAttribute("title"), / · 4 shapes$/);
+    assert.match(await page.locator("#view-shapes").getAttribute("aria-description"), / · 4 shapes$/);
     assert.equal(await page.locator("#shapes-failing").isVisible(), false);
     await page.click("#view-shapes");
     assert.equal(await page.evaluate(() => window.__semanticLoom.view()), "shapes");

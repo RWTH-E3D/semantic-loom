@@ -49,14 +49,17 @@ import, and mapped imports need the local server.
    lists the levels of the view (**C** classes, **OP** object properties, **DP**
    data properties, **AP** annotation properties, **DT** datatypes, **NS** node
    shapes, **SS** shared shapes; **DS** datasets and **I** instances in the
-   ABox). An icon shows only that level; it stays open while you select, and
+   ABox; a project with [named graphs](#choosing-graphs-in-a-trig-file) has
+   no **DS**). An icon shows only that level; it stays open while you select, and
    the selection is highlighted on the canvas. Click the icon again or the
-   arrow at the panel's edge to close it. **All** lists every
+   arrow at the panel's edge to close it; in a window up to 900 px wide the
+   list lies over the view, and Escape closes it too. **All** lists every
    level; a search that finds nothing in one level offers the others. The
    inspector opens and closes with its own arrow; **New instance** and the
    ontology name in the status bar also open it. The browser remembers both.
 4. Open **Problems** in the status bar to review invalid references and
-   modeling warnings. Correct errors before exporting.
+   modeling warnings. Correct errors before exporting. The status bar counts
+   problems of the ontology only; instance data is checked with **Validate**.
 5. Click **Save** (the disk icon, Ctrl+S) to keep your changes in this
    browser: the project, its canvas layout and its instance datasets. Save
    never writes a file. Every file comes from **Export**:

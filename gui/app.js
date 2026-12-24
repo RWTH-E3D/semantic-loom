@@ -2524,21 +2524,30 @@ function shownLevel() {
 /** At most five characters, so that it fits below its mark: 9999, 12K, 3.4M. The icon's name has the exact number. */
 const shortCount = (n) => (n < 10000 ? String(n) : new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: n < 1e6 ? 0 : 1 }).format(n));
 
+/** The name shown beside a view button, also its accessible description. */
+function viewName(id, text) {
+  const b = $(id);
+  b.querySelector(".level-tip").textContent = text;
+  b.setAttribute("aria-description", text);
+}
+
 function renderRail() {
   const open = sideOpen(), level = shownLevel();
   const box = $("rail-levels");
   const focused = box.contains(document.activeElement) ? document.activeElement.dataset.level : null;
-  const button = (key, tip, ...content) => h("button", { type: "button", "data-level": key, "aria-label": tip,
+  const button = (key, tip, name, ...content) => h("button", { type: "button", "data-level": key, "aria-label": name,
     "aria-pressed": String(open && level === key), onclick: (ev) => { if (!ev.target.closest(".level-tip")) pickLevel(key); } },
   ...content, h("span", { class: "level-tip", "aria-hidden": "true", text: tip }));
-  box.replaceChildren(button(ALL_LEVELS, "All levels", glyph(GLYPH_LIST), h("span", { class: "level-count", text: "All" })),
+  box.replaceChildren(button(ALL_LEVELS, "All levels", "All levels", glyph(GLYPH_LIST), h("span", { class: "level-count", text: "All" })),
     ...viewLevels().map(({ key, count, bad }) => button(key, `${LEVELS[key][1]} · ${count}${bad ? " · with problems" : ""}`,
+      `${LEVELS[key][0]} ${shortCount(count)} · ${LEVELS[key][1]}${count < 10000 ? "" : ` · ${count}`}${bad ? " · with problems" : ""}`,
       h("span", { class: "level-mark", "data-mark": LEVELS[key][0], text: LEVELS[key][0] }), h("span", { class: "level-count", text: shortCount(count) }),
       bad ? h("span", { class: "level-dot" }) : null)));
   if (focused) box.querySelector(`[data-level="${focused}"]`)?.focus();
   renderNoMatch(level);
   for (const el of [...$("term-lists").children, ...document.querySelector(".instance-side").children]) {
-    el.classList.toggle("off-level", level !== ALL_LEVELS && el.dataset.level !== level);
+    const unlisted = mainView === "instances" && !viewLevels().some((l) => l.key === el.dataset.level);
+    el.classList.toggle("off-level", unlisted || (level !== ALL_LEVELS && el.dataset.level !== level));
   }
   $("search").placeholder = level === ALL_LEVELS || mainView === "instances" ? "Search terms" : `Search ${LEVELS[level][1].toLowerCase()}`;
   const body = $("rail").parentElement;
@@ -2605,12 +2614,27 @@ function setSide(open) { if (narrowWindow.matches) narrowSide = open; else panel
 function pickLevel(key) {
   const close = sideOpen() && shownLevel() === key;
   changePanels(() => { panels.level[mainView] = key; setSide(!close); });
-  $("rail-levels").classList.add("no-tips");   // the name has done its job; it would cover the list or its arrow
+  $("rail").classList.add("no-tips");   // the name has done its job; it would cover the list or its arrow
 }
 
 let dragTerm = null;   // sidebar drag: {sheet, index, shownParent}
 
+/** Rebuild a list without losing the keyboard focus: the button with the same name (and occurrence) gets it again. */
+function keepFocus(list, rebuild) {
+  const name = (b) => `${b.dataset.level}\n${b.getAttribute("aria-label") || b.textContent}`;
+  const buttons = () => [...list.querySelectorAll("button")];
+  const active = list.contains(document.activeElement) ? document.activeElement : null;
+  const key = active && name(active);
+  const nth = active ? buttons().filter((b) => name(b) === key).indexOf(active) : -1;
+  rebuild();
+  if (active && !active.isConnected) buttons().filter((b) => name(b) === key)[nth]?.focus({ preventScroll: true });
+}
+
 function renderSidebar(nodes) {
+  keepFocus($("term-lists"), () => buildSidebar(nodes));
+}
+
+function buildSidebar(nodes) {
   const q = $("search").value.trim().toLowerCase();
   const labels = (t) => Object.entries(t).filter(([k]) => /^(label|altLabel)(_|$)/.test(k)).flatMap(([, v]) => [].concat(v));
   const match = (t) => !q || [t.id, ...labels(t)].some((v) => v && String(v).toLowerCase().includes(q));
@@ -2760,7 +2784,7 @@ function renderStatus() {
   $("problems-text").textContent = [
     errors || warnings
       ? [errors && `${errors} error${errors > 1 ? "s" : ""}`, warnings && `${warnings} warning${warnings > 1 ? "s" : ""}`].filter(Boolean).join(" · ")
-      : "No problems",
+      : "No ontology problems",
     infos ? `${infos} info` : "",
     importNotes.length ? `${importNotes.length} import note${importNotes.length > 1 ? "s" : ""}` : "",
   ].filter(Boolean).join(" · ");
@@ -3672,7 +3696,7 @@ function renderShapesView() {
   const failing = shaclReport && !reportStale() && !shaclReport.conforms;
   // No number on the button: it has no room for a large one, and the levels below give the counts.
   $("shapes-failing").hidden = !failing;
-  $("view-shapes").title = `SHACL shapes that check instance data · ${plural(count, "shape")}${failing ? " · the last validation does not conform" : ""}`;
+  viewName("view-shapes", `SHACL shapes that check instance data · ${plural(count, "shape")}${failing ? " · the last validation does not conform" : ""}`);
   if (!on) return;
   const bad = problemKeys();
   const counts = resultsByShape();
@@ -6450,7 +6474,7 @@ function renderInstancesView() {
   const on = mainView === "instances";
   renderReasoningStatus();
   $("instance-view").hidden = !on;
-  $("view-instances").title = `ABox: instance data bound to this project · ${plural(datasets.length, "dataset")}`;
+  viewName("view-instances", `ABox: instance data bound to this project · ${plural(datasets.length, "dataset")}`);
   $("ontology-shortcuts").textContent = on ? "Drag to pan · Ctrl + wheel to zoom · double-click a card to focus, empty space to add · drag a card's dot to link" : "Ctrl+Z undo · Del delete · Esc deselect";
   if (!on) return;
   renderDatasetList();
@@ -6524,7 +6548,7 @@ function renderInstanceList(ds) {
   const start = ds.view.page * SUBJECTS_PER_PAGE;
   const visible = matches.slice(start, start + SUBJECTS_PER_PAGE);
   $("instance-count").textContent = q || ds.view.problems ? `${matches.length} of ${ds.order.length}` : String(ds.order.length);
-  list.replaceChildren(...visible.map((id) => {
+  keepFocus(list, () => list.replaceChildren(...visible.map((id) => {
     const n = ds.nodes.get(id);
     const label = instanceLabel(id);
     return h("button", {
@@ -6536,7 +6560,7 @@ function renderInstanceList(ds) {
     h("span", { class: "instance-subject-type muted",
       text: n.described ? shownTypes(n).map((t) => compactIri(t, ds)).join(", ") : "not described in this dataset" }),
     ds.labelCounts.get(label) > 1 ? h("span", { class: "instance-subject-iri muted mono", text: id }) : null);
-  }), ...(matches.length ? [] : [h("div", { class: "empty", text: "No instances match." })]));
+  }), ...(matches.length ? [] : [h("div", { class: "empty", text: "No instances match." })])));
   $("instance-pages").hidden = matches.length <= SUBJECTS_PER_PAGE;
   $("instance-prev").disabled = ds.view.page === 0;
   $("instance-next").disabled = start + visible.length >= matches.length;
@@ -7100,7 +7124,7 @@ function exportInstanceTtl() {
 // Statement-level changes are logged but not written yet (#33, layer 2).
 
 const APP_NAME = "Semantic Loom";
-const APP_VERSION = "0.5.1";  // kept equal to pyproject.toml by tests
+const APP_VERSION = "0.5.2";  // kept equal to pyproject.toml by tests
 const nowIso = () => new Date().toISOString();
 
 function logAction(ds, type, label, ops) {
@@ -8780,7 +8804,7 @@ function toast(msg, isError) {
   t.className = `toast${isError ? " error" : ""}`;
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, isError ? 7000 : 2600);
+  toastTimer = setTimeout(() => { t.hidden = true; }, isError || msg.includes("Ctrl+Z to undo") ? 7000 : 2600);
 }
 
 // ---------------------------------------------------------------- wiring
@@ -8878,7 +8902,7 @@ $("add-dataset-btn").onclick = () => { newDataset(); render(); };
 $("new-instance-btn").onclick = () => startNewInstance();
 $("instance-empty-new").onclick = () => startNewInstance();
 $("instance-empty-btn").onclick = () => $("instance-file-input").click();
-$("view-instances").onclick = () => setMainView("instances");
+$("view-instances").onclick = (ev) => { if (!ev.target.closest(".level-tip")) setMainView("instances"); };
 $("run-reasoning").onclick = openReasoningDialog;
 $("instance-search").oninput = (ev) => {
   const ds = currentDataset();
@@ -8925,7 +8949,7 @@ $("instance-next").onclick = () => pageInstanceSubjects(1);
 // Ontology settings show in the TBox inspector, which the ABox view covers.
 // Escape hides the name shown beside a level icon until the pointer or the focus moves to another one.
 {
-  const rail = $("rail-levels");
+  const rail = $("rail");
   document.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape" || ![...rail.querySelectorAll(".level-tip")].some((t) => t.getClientRects().length)) return;
     rail.classList.add("no-tips");
@@ -8934,12 +8958,20 @@ $("instance-next").onclick = () => pageInstanceSubjects(1);
   rail.addEventListener("pointerover", (ev) => { if (!ev.relatedTarget || ev.target.closest("button") !== ev.relatedTarget.closest?.("button")) rail.classList.remove("no-tips"); });
   rail.addEventListener("focusin", (ev) => { if (ev.relatedTarget) rail.classList.remove("no-tips"); });
 }
+// In a narrow window the list lies over the view: Escape closes it, before it does anything else.
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Escape" || !narrowWindow.matches || !narrowSide || ev.target.closest?.("dialog, input, textarea, select, [role=menu]")) return;
+  ev.stopPropagation();
+  changePanels(() => setSide(false));
+  $("rail").classList.add("no-tips");
+  $("rail-levels").querySelector(`[data-level="${shownLevel()}"]`)?.focus();
+}, true);
 $("side-toggle").onclick = () => changePanels(() => setSide(!sideOpen()));
 $("inspector-toggle").onclick = () => changePanels(() => { panels.inspector = !panels.inspector; });
 narrowWindow.addEventListener("change", () => { narrowSide = false; renderRail(); });
 $("ontology-btn").onclick = () => { if (mainView === "instances") mainView = "canvas"; showInspector(); select(null); };
-$("view-canvas").onclick = () => setMainView("canvas");
-$("view-shapes").onclick = () => setMainView("shapes");
+$("view-canvas").onclick = (ev) => { if (!ev.target.closest(".level-tip")) setMainView("canvas"); };
+$("view-shapes").onclick = (ev) => { if (!ev.target.closest(".level-tip")) setMainView("shapes"); };
 $("file-input").onchange = (ev) => { const f = ev.target.files[0]; if (f) readFile(f, null); ev.target.value = ""; };
 $("search").oninput = () => renderSidebar(buildNodes().nodes);
 {

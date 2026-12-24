@@ -403,7 +403,7 @@ fs.mkdirSync(OUT, { recursive: true });
       out.chipCut = target.scrollWidth > target.clientWidth;
       out.switch = ["#view-canvas", "#view-instances", "#view-shapes"].map((s) => {
         const b = q(s);
-        return { text: b.textContent.trim(), fits: b.scrollWidth <= b.clientWidth + 1 };
+        return { text: b.querySelector("span").textContent.trim(), fits: b.scrollWidth <= b.clientWidth + 1 };
       });
       return out;
     }, tbox);

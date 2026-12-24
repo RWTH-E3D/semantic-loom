@@ -1,7 +1,6 @@
 .gp-panel { position: relative; z-index: 12; flex-shrink: 0; display: flex; align-items: center; gap: var(--sp-2); height: 40px; min-width: 0; padding: 0 var(--sp-edge); border-bottom: 1px solid var(--line); background: var(--panel); font-size: var(--fs-base); }
 .gp-panel.gp-single { z-index: auto; flex: none; align-self: center; background: transparent; height: auto; padding: 0; border-bottom: 0; }
-.gp-panel.gp-single button { opacity: .55; padding: 0 var(--sp-2); }
-.gp-panel.gp-single button:hover, .gp-panel.gp-single button:focus-visible { opacity: 1; }
+.gp-panel.gp-single button { padding: 0 var(--sp-2); }
 .gp-panel button, .gp-panel select { cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; height: var(--h-compact); padding: 0 var(--sp-2); border: 1px solid var(--line); border-radius: 6px; background: #fff; color: inherit; font: inherit; }
 .gp-dialog button, .gp-dialog select { cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; min-height: var(--h-default); padding: 0 12px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: inherit; font: inherit; }
 .gp-dialog select { height: var(--h-default); }

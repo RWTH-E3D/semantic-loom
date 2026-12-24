@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.5.2
+
+### Workspace
+
+- The status bar reads **No ontology problems**: it covers the ontology, not
+  the validation of instance data.
+- The message with **Ctrl+Z to undo** stays for seven seconds instead of 2.6.
+- **+ Graph** no longer looks disabled.
+- The **TBox**, **ABox** and **Shapes** buttons show their names on hover or
+  keyboard focus, like the level icons. A window under 640 px high no longer
+  cuts these names off, and shades the edge of the rail that scrolls.
+- In a project with named graphs, the ABox list no longer shows the merged
+  dataset under **All**.
+
+### Keyboard and accessibility
+
+- Selecting a term or an instance with the keyboard keeps the focus on it.
+- The accessible name of a level icon includes its visible text.
+- **Escape** closes the term list that lies over a window up to 900 px wide.
+
 ## v0.5.1
 
 ### Workspace

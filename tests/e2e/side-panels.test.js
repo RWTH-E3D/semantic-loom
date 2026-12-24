@@ -48,6 +48,11 @@ const OUT = process.env.OUT_DIR;
     assert.equal(await page.locator(".node.selected", { hasText: "ex:Window" }).count(), 1, "class highlighted");
     assert.deepEqual(await heads(), ["Classes · 5"], "the list stays open");
     await shot("side-classes.png");
+    // Selecting with Enter keeps the focus on the term, although the list is rebuilt.
+    await page.locator("#term-lists").getByRole("button", { name: "ex:Room", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), "ex:Room");
+    assert.equal(await level("classes").getAttribute("aria-label"), "C 5 · Classes", "the name has the visible text");
     await level("object_properties").click();
     await page.locator("#term-lists .term", { hasText: "ex:hasSpace" }).click();
     assert.ok(await page.locator(".node.hub.selected, .edge-label.selected").count() > 0, "object property highlighted");
@@ -152,6 +157,9 @@ const OUT = process.env.OUT_DIR;
     assert.equal(await page.locator(".inode.selected", { hasText: "room-12" }).count(), 1, "instance highlighted");
     assert.ok(await page.locator("#instance-subject-list").isVisible(), "the list stays open");
     await shot("side-abox.png");
+    await page.locator(".instance-subject", { hasText: "room-12" }).focus();
+    await page.keyboard.press("Enter");
+    assert.match(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), /room-12/);
     await level("datasets").click();
     assert.ok(await page.locator("#dataset-list").isVisible() && !await page.locator("#instance-search").isVisible());
     // The form of a new instance is in the inspector, so asking for one opens it: from the list and from the canvas.
@@ -174,6 +182,10 @@ const OUT = process.env.OUT_DIR;
     await level("classes").click();
     assert.ok(await page.locator("#ontology-terms").isVisible());
     assert.deepEqual(await canvasBox(), narrow, "over the canvas, not beside it");
+    await page.keyboard.press("Escape");   // the icon's name
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#ontology-terms").isVisible(), false, "Escape closes the list");
+    await level("classes").click();
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.waitForFunction(() => getComputedStyle(document.querySelector("#ontology-terms")).position !== "absolute");
     await page.locator("#ontology-terms").waitFor();   // the wide window keeps its own state
@@ -185,7 +197,7 @@ const OUT = process.env.OUT_DIR;
     await page.evaluate((raw) => window.__semanticLoom.open(raw, "many.json"), many);
     await level("datatypes").locator(".level-count", { hasText: "12K" }).waitFor();
     assert.equal(await level("annotation_properties").locator(".level-count").innerText(), "1234");
-    assert.match(await level("datatypes").getAttribute("aria-label"), /^Datatypes · 12345/);
+    assert.match(await level("datatypes").getAttribute("aria-label"), /^DT 12K · Datatypes · 12345/);
     assert.ok(await page.locator("#rail .level-count, #rail .view-switch span:not([hidden])").evaluateAll((els) => {
       const rail = document.querySelector("#rail").getBoundingClientRect();
       return els.every((el) => { const r = el.getBoundingClientRect(); return r.left >= rail.left && r.right <= rail.right; });
@@ -200,6 +212,9 @@ const OUT = process.env.OUT_DIR;
     await page.click("#view-instances");
     assert.equal(await level("datasets").count(), 0);
     assert.equal(await level("instances").count(), 1);
+    await level("*").click();
+    if (!await page.locator("#instance-subject-list").isVisible()) await level("*").click();
+    assert.equal(await page.locator("#dataset-list").isVisible(), false, "All does not list the merged dataset");
     await shot("side-graphs.png");
 
     assert.deepEqual(errors, []);
